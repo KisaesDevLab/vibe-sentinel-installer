@@ -40,6 +40,12 @@ ask_secret() { # var-name "Prompt"
   printf -v "$__var" '%s' "$__val"
 }
 
+ask_secret_optional() { # var-name "Prompt" — hidden input, blank allowed
+  local __var="$1" __val
+  read -r -s -p "$2: " __val; echo
+  printf -v "$__var" '%s' "$__val"
+}
+
 ask_yesno() { # "Prompt" default(y|n) -> returns 0 for yes
   local ans default="${2:-n}"
   read -r -p "$1 [$( [ "$default" = y ] && echo Y/n || echo y/N )]: " ans
@@ -89,10 +95,19 @@ run_wizard() {
   echo "Access Apps and Policies:Edit, Zone WAF:Edit, Zone Settings:Edit."
   ask_secret cf_token "Cloudflare API token (input hidden)"
 
+  # ---- Identity (Decision 27) ---------------------------------------------
+  hr
+  echo "Sentinel signs staff in through the firm's Vibe Auth single sign-on and"
+  echo "deploys no identity provider of its own; Vibe Auth must already be installed."
+  local vibe_auth_url authentik_api_token
+  ask vibe_auth_url "Vibe Auth base URL (the appliance host that serves /auth/ and /vibe-auth/, e.g. https://apps.example-cpa.com)"
+  vibe_auth_url="${vibe_auth_url%/}"
+  ask_secret_optional authentik_api_token "Authentik API token for directory read + NetBird provider setup (blank to skip; input hidden)"
+
   # ---- SMTP ---------------------------------------------------------------
   hr
-  echo "SMTP relay — required for Vaultwarden invites, Authentik enrollment,"
-  echo "and email alerts. A test message will be sent during preflight."
+  echo "SMTP relay — required for Vaultwarden invites and email alerts."
+  echo "A test message will be sent during preflight."
   local smtp_host smtp_port smtp_user smtp_pass smtp_from
   ask smtp_host "SMTP host"
   ask smtp_port "SMTP port" "587"
@@ -221,6 +236,8 @@ run_wizard() {
       --arg timezone "$timezone" \
       --arg domain "$domain" \
       --arg cf_token "$cf_token" \
+      --arg vibe_auth_url "$vibe_auth_url" \
+      --arg authentik_api_token "$authentik_api_token" \
       --arg smtp_host "$smtp_host" \
       --arg smtp_port "$smtp_port" \
       --arg smtp_user "$smtp_user" \
@@ -258,6 +275,7 @@ run_wizard() {
           onsite_subnets_csv: $onsite_csv
         },
         cloudflare: { api_token: $cf_token },
+        identity: { vibe_auth_url: $vibe_auth_url, authentik_api_token: $authentik_api_token },
         smtp: {
           host: $smtp_host, port: $smtp_port, username: $smtp_user,
           password: $smtp_pass, from: $smtp_from

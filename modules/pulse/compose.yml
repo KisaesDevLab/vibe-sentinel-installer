@@ -12,9 +12,10 @@
 # upgrade/upgrade.sh REFUSES to move this image unless the manifest marks
 # harness_passed:true for the target version.
 #
-# Auth: local Kuma admin with 2FA, deliberately NOT on Authentik (§2.5 — the
-# IdP's blast radius stays narrow; Kuma is one of the services that must still
-# be reachable when Authentik is the thing that is down).
+# Auth: local Kuma admin with 2FA, deliberately NOT on the firm's Vibe Auth
+# sign-on (§2.5, Decision 27 — the IdP's blast radius stays narrow; Kuma is one
+# of the services that must still be reachable when the identity provider is
+# the thing that is down).
 #
 # Storage: SQLite in the uptime-kuma-data volume. Backed up on every Vault run
 # with its own restic tag (§2.4).

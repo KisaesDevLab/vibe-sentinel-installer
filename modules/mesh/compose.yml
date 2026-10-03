@@ -5,7 +5,12 @@
 # all created by setup-cloudflare.sh per §2.2.
 #
 # The relay is a SUB-MODULE (relay/compose.yml), OFF by default: direct-only,
-# zero inbound ports (Decision 17). Authentik (IdP) already runs in core.
+# zero inbound ports (Decision 17).
+#
+# Identity: NetBird authenticates DIRECTLY against the firm's Authentik, which
+# Vibe Auth serves at ${IDENTITY_ISSUER_BASE} on the Appliance host (Decisions
+# 27/29) — not through the broker, and not through anything Sentinel hosts.
+# The OIDC client is created by setup-identity.sh.
 
 name: vibe-sentinel
 
@@ -54,7 +59,7 @@ services:
     environment:
       NETBIRD_MGMT_API_ENDPOINT: https://nb.${SENTINEL_DOMAIN}
       NETBIRD_MGMT_GRPC_API_ENDPOINT: https://nb.${SENTINEL_DOMAIN}
-      AUTH_AUTHORITY: https://id.${SENTINEL_DOMAIN}/application/o/netbird/
+      AUTH_AUTHORITY: ${IDENTITY_ISSUER_BASE}/application/o/netbird/
       AUTH_CLIENT_ID: netbird
       AUTH_AUDIENCE: netbird
       AUTH_SUPPORTED_SCOPES: openid profile email offline_access

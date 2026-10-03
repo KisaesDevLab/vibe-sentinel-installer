@@ -4,8 +4,8 @@
   "note": "Every third-party image the appliance runs, with the tag it is built and tested against. The digest fields are PLACEHOLDERS: Phase 0 (the 60-day Kisaes dogfood baseline) pins every one of them to a real sha256 after the image has run in production for the baseline period. lib/secrets.sh prefers the digest and falls back to the tag while the placeholder 'sha256:TODO-pin-during-phase0' is present, so the appliance is installable today and immutable once Phase 0 lands. Until then, an upstream retag can change what runs on a firm's host without anyone noticing, which is exactly the drift SENT-V-SENT-001 exists to catch.",
   "digest_placeholder": "sha256:TODO-pin-during-phase0",
   "harness_gating": {
-    "note": "harness_passed records whether the detection/integration harness has been run against THIS tag. upgrade/upgrade.sh REFUSES to move any image with harness_gated:true unless harness_passed is true for the target version. These five families are gated because a silent break in them does not look like an outage: Uptime Kuma's socket.io API is unversioned and changes between releases (Phase 0 note (c)); Vaultwarden migrates its schema on first boot with no supported downgrade and holds the firm's entire credential set; NetBird carries every agent's only path home; Authentik is the IdP for the Sentinel UI; Wazuh IS the detection engine, so a broken decoder set reads as 'quiet' rather than 'down'.",
-    "gated_families": ["uptime-kuma", "vaultwarden", "netbird", "authentik", "wazuh"]
+    "note": "harness_passed records whether the detection/integration harness has been run against THIS tag. upgrade/upgrade.sh REFUSES to move any image with harness_gated:true unless harness_passed is true for the target version. These four families are gated because a silent break in them does not look like an outage: Uptime Kuma's socket.io API is unversioned and changes between releases (Phase 0 note (c)); Vaultwarden migrates its schema on first boot with no supported downgrade and holds the firm's entire credential set; NetBird carries every agent's only path home; Wazuh IS the detection engine, so a broken decoder set reads as 'quiet' rather than 'down'. (Authentik is released and gated by Vibe Auth - Decision 27; Sentinel ships no image of it.)",
+    "gated_families": ["uptime-kuma", "vaultwarden", "netbird", "wazuh"]
   },
   "images": {
     "postgres": {
@@ -15,7 +15,7 @@
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
-      "note": "Single shared instance. Databases: sentinel, authentik, vaultwarden, vibe_print (Decision 19)."
+      "note": "Single shared instance. Databases: sentinel, vaultwarden (Decision 19). Identity data lives in Vibe Auth's own Postgres (Decision 27); print is SQLite."
     },
     "redis": {
       "repo": "redis",
@@ -24,16 +24,7 @@
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
-      "note": "BullMQ queues for sentinel-worker and the Authentik task broker."
-    },
-    "authentik": {
-      "repo": "ghcr.io/goauthentik/server",
-      "tag": "2024.8.3",
-      "digest": "sha256:TODO-pin-during-phase0",
-      "harness_gated": true,
-      "harness_passed": false,
-      "used_by": ["core"],
-      "note": "One image, two services (server + worker). Serves the Sentinel UI and NetBird only (Decision 21). Authentik release trains rename settings between versions; the harness checks the OIDC apps and group mappings still resolve."
+      "note": "BullMQ queues for sentinel-worker. (The Authentik task broker moved out with Authentik itself - Decision 27.)"
     },
     "wazuh-manager": {
       "repo": "wazuh/wazuh-manager",
@@ -141,7 +132,7 @@
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["keys"],
-      "note": "PostgreSQL backend on the shared instance, separate database (Decision 19). Migrates its schema on first boot with no supported downgrade — an unverified jump is a one-way door for the firm's password vault. Harness must confirm: org policies still apply via the API, ORG_EVENTS_ENABLED still emits, and an unauthenticated /admin request is challenged in tunnel mode."
+      "note": "PostgreSQL backend on the shared instance, separate database (Decision 19). Migrates its schema on first boot with no supported downgrade — an unverified jump is a one-way door for the firm's password vault. Harness must confirm: org policies still apply via the API, ORG_EVENTS_ENABLED still emits, and an unauthenticated /admin request is challenged in tunnel mode. SSO (Decision 28) needs >= 1.34.0, the first release with OIDC sign-in; before VAULTWARDEN_SSO_MODE may leave `off` the harness must also verify the SSO_* behaviour on the target tag (SSO_ENABLED sign-in against the firm's Authentik, SSO_SIGNUPS_MATCH_EMAIL attaching to the invited account, SSO_ONLY refusing master-password login) and set harness_passed. modules/keys/sso-mode.sh reads this entry to enforce the gate."
     },
     "uptime-kuma": {
       "repo": "louislam/uptime-kuma",
@@ -222,7 +213,7 @@
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
-      "note": "sentinel-certs sidecar. ACME DNS-01 through the Cloudflare API for the *.<firm-domain> wildcard, distributed to Vaultwarden, Uptime Kuma, Vibe Print, Authentik, and the Sentinel UI. No private CA anywhere (§2.6)."
+      "note": "sentinel-certs sidecar. ACME DNS-01 through the Cloudflare API for the *.<firm-domain> wildcard, distributed to Vaultwarden, Uptime Kuma, Vibe Print, and the Sentinel UI. No private CA anywhere (§2.6)."
     },
     "cloudflared": {
       "repo": "cloudflare/cloudflared",

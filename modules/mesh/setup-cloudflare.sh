@@ -11,11 +11,15 @@
 #      NetBird clients cannot complete an interactive Access login:
 #        nb.<domain>            (management gRPC/API)
 #        nb-signal.<domain>     (signal gRPC)
-#        id.<domain>/application/o/*     (Authentik OIDC)
-#        id.<domain>/.well-known/*       (OIDC discovery)
-#      Dashboards (nb-admin., wazuh., sentinel., Authentik admin UI) STAY
-#      behind Access. CrowdSec + Cloudflare WAF rate-limit the bypassed
-#      endpoints; the bypass list itself is watched by SENT-V-SENT-001.
+#      Dashboards (nb-admin., wazuh., sentinel.) STAY behind Access. CrowdSec
+#      + Cloudflare WAF rate-limit the bypassed endpoints; the bypass list
+#      itself is watched by SENT-V-SENT-001.
+#
+# The OIDC endpoints NetBird uses (/application/o/*, /.well-known/*) are NOT
+# on this list any more: they live on the Vibe Appliance host under
+# IDENTITY_ISSUER_BASE (Decisions 27/29), which serves them without Access,
+# so there is no Sentinel-side bypass to create. setup-identity.sh creates
+# the provider itself.
 set -euo pipefail
 
 SENTINEL_ETC="${SENTINEL_ETC:-/etc/vibe-sentinel}"
@@ -37,17 +41,24 @@ cf_enable_grpc
 # 2. Access BYPASS policies for machine-facing endpoints only
 cf_bypass_machine_endpoint "NetBird Management (machine)" "nb.$DOMAIN"
 cf_bypass_machine_endpoint "NetBird Signal (machine)"     "nb-signal.$DOMAIN"
-cf_bypass_machine_endpoint "Authentik OIDC (machine)"     "id.$DOMAIN/application/o/*"
-cf_bypass_machine_endpoint "Authentik OIDC discovery"     "id.$DOMAIN/.well-known/*"
 
 # Dashboards remain behind Access (created at install by install.sh):
-#   sentinel.$DOMAIN, wazuh.$DOMAIN, nb-admin.$DOMAIN, id.$DOMAIN/if/admin/*
+#   sentinel.$DOMAIN, wazuh.$DOMAIN, nb-admin.$DOMAIN
 log_ok "Mesh bootstrap path configured: gRPC on, http2Origin ingress, Access bypass on machine endpoints only."
 log    "The bypass list is monitored — any change raises SENT-V-SENT-001."
 
-# 3. Render management.json domain placeholders (idempotent).
+# 3. Render management.json placeholders (idempotent): the firm domain and
+#    the issuer base of the firm's Authentik, read from the generated .env.
 MGMT_JSON="$SENTINEL_ETC/modules/mesh/management.json"
+ISSUER_BASE="$(grep -m1 '^IDENTITY_ISSUER_BASE=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+[ -n "$ISSUER_BASE" ] || die "IDENTITY_ISSUER_BASE is missing from $SENTINEL_ENV_FILE." \
+  "Decision 27: NetBird authenticates against the firm's Authentik, served by Vibe Auth. Re-run the installer so the wizard records the Vibe Auth URL."
+RENDERED=0
 if grep -q '__SENTINEL_DOMAIN__' "$MGMT_JSON" 2>/dev/null; then
-  sed -i "s/__SENTINEL_DOMAIN__/$DOMAIN/g" "$MGMT_JSON"
-  log_ok "management.json rendered for $DOMAIN (restart netbird-management to pick it up)"
+  sed -i "s/__SENTINEL_DOMAIN__/$DOMAIN/g" "$MGMT_JSON"; RENDERED=1
 fi
+if grep -q '__IDENTITY_ISSUER_BASE__' "$MGMT_JSON" 2>/dev/null; then
+  sed -i "s|__IDENTITY_ISSUER_BASE__|$ISSUER_BASE|g" "$MGMT_JSON"; RENDERED=1
+fi
+[ "$RENDERED" -eq 0 ] || \
+  log_ok "management.json rendered for $DOMAIN with issuer $ISSUER_BASE/application/o/netbird/ (restart netbird-management to pick it up)"

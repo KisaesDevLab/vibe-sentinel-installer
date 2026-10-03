@@ -29,7 +29,7 @@ to do about it.** It never leaves a half-built stack running.
 
 ## Before you start
 
-Have these five things ready. Every one of them is a preflight check, and every
+Have these six things ready. Every one of them is a preflight check, and every
 one of them is a first install that stalls when it is discovered late.
 
 ### 1. A domain on Cloudflare
@@ -51,16 +51,33 @@ The preflight verifies each one and names the missing scope if it fails:
 
 The token is stored as a Docker secret, never in the config file.
 
-### 3. An SMTP relay
+### 3. Vibe Auth installed and reachable
 
-Host, port, username, password. Required for Vaultwarden invitations, Authentik
-enrollment, and email alerts. **The preflight sends a real test message** — a
-relay that accepts the connection but rejects the send fails here, not three
-weeks later when the first alert does not arrive.
+Sentinel deploys **no identity provider** (Decision 27). The firm's one
+Authentik is deployed and owned by Vibe Auth on the Vibe Appliance host, which
+serves it at `/auth/` and the broker at `/vibe-auth/`. Install Vibe Auth first;
+the preflight fails if its base URL is missing or either health endpoint does
+not answer.
 
-### 4. Firm answers
+Optionally, an **Authentik API token** — a service-account token with view
+permission on users and groups. With it, the worker's identity-reconciliation
+check can read the directory and the mesh step creates NetBird's OIDC provider
+for you. Without it the check reports "not configured" and the provider is a
+documented by-hand step. Registering Sentinel itself with the broker is done
+from the Appliance console (Single sign-on panel) or by hand per the control
+plane's `docs/sso.md`; until then only the break-glass accounts can sign in.
 
-- Legal name and state; QI name and email (the QI becomes the Authentik admin)
+### 4. An SMTP relay
+
+Host, port, username, password. Required for Vaultwarden invitations and email
+alerts. **The preflight sends a real test message** — a relay that accepts the
+connection but rejects the send fails here, not three weeks later when the
+first alert does not arrive.
+
+### 5. Firm answers
+
+- Legal name and state; QI name and email (the QI receives the test mail and
+  the break-glass Owner account)
 - **Consumer-count estimate** — this decides whether the firm is subject to the
   full Safeguards Rule or the small-business exemption (REQ-019). Sentinel
   labels the result "mandatory" or "voluntary" and does not guess.
@@ -70,11 +87,11 @@ weeks later when the first alert does not arrive.
   host's own interfaces. Every job prints on submission; there is no hold.
 - Agent-count estimate — drives the disk requirement
 
-### 5. A host that meets the resource floor
+### 6. A host that meets the resource floor
 
 | | CPU | RAM |
 |---|---|---|
-| `core` (required, includes Authentik) | 4 cores | 8 GB |
+| `core` (required; no identity provider — that is Vibe Auth's) | 4 cores | 8 GB |
 | `+ mesh` | +1 core | +1 GB |
 | `+ keys` | +0.5 | +512 MB |
 | `+ pulse` | +0.5 | +512 MB |
@@ -96,7 +113,7 @@ answer. The installer refuses without one.
 
 | id | What it ships | Default | Extra resources |
 |---|---|---|---|
-| `core` | sentinel web/api/worker, Postgres 16, Redis, Authentik, certs sidecar (ACME DNS-01 wildcard), ntfy, Wazuh manager/indexer/dashboard, cloudflared, built-in restic backup | **required** | 4 cores / 8 GB |
+| `core` | sentinel web/api/worker, Postgres 16, Redis, certs sidecar (ACME DNS-01 wildcard), ntfy, Wazuh manager/indexer/dashboard, cloudflared, built-in restic backup. Identity comes from the firm's Vibe Auth (Decision 27) | **required** | 4 cores / 8 GB |
 | `runtime` | Falco + falcosidekick. Modern eBPF with a minimal capability set, not `--privileged` | on | — |
 | `edge` | CrowdSec + nftables bouncer + a Cloudflare Worker bouncer | on | — |
 | `mesh` | NetBird management/signal/dashboard. Relay sub-module **off** (direct-only, zero inbound ports) | on | 1 core / 1 GB |
@@ -239,13 +256,17 @@ All hostnames are created automatically under the firm domain.
 |---|---|---|
 | `sentinel.` | Tunnel | yes |
 | `wazuh.` | Tunnel | yes |
-| `id.` (Authentik) | Tunnel | admin UI only; OIDC paths bypassed |
 | `nb.` / `nb-signal.` | Tunnel (gRPC, `http2Origin`) | **bypassed** — machine-facing |
 | `nb-admin.` | Tunnel | yes |
 | `vault.` | Tunnel or mesh, per mode | `/admin*` only |
 | `status.` | Tunnel | status path bypassed if enabled |
 | `print.` | **Mesh only** | n/a |
 | `ntfy.` | **Mesh only** | n/a |
+
+There is no `id.` hostname: the identity provider is the firm's Authentik on
+the Vibe Appliance host (`<vibe-auth-url>/auth/`), and NetBird and Vaultwarden
+reach its OIDC endpoints there directly, without any Sentinel-side Access
+bypass.
 
 Mesh-only names are public DNS A records pointing at **mesh IPs** — private
 addresses in public DNS are allowed — with one wildcard `*.<domain>` cert from
@@ -336,10 +357,13 @@ answers. Every check prints `PASS` or `FAIL` **with a plain-English reason**.
 Enforced by the installer, with a health gate on every step:
 
 ```
-Postgres/Redis → Authentik → certs sidecar (wildcard) → Sentinel API/web
+Postgres/Redis → certs sidecar (wildcard) → Sentinel API/web
 → Wazuh indexer → Wazuh manager → dashboard → ntfy → CrowdSec → Falco
 → mesh → keys → pulse → print → scan
 ```
+
+There is no identity step: Vibe Auth is installed before Sentinel and its
+reachability is a preflight gate, not a boot step (Decision 27).
 
 The mesh step is the one that changes things underneath you: once NetBird is
 up, the installer rebinds every mesh-only listener from `127.0.0.1` to the real
@@ -389,18 +413,22 @@ brings everything up in the §2.6 order → runs every module's healthcheck.
 
 ### The harness gate
 
-`upgrade.sh` **refuses** to move Uptime Kuma, Vaultwarden, NetBird, Authentik,
-or Wazuh to a version that `versions/manifest.json` does not mark
+`upgrade.sh` **refuses** to move Uptime Kuma, Vaultwarden, NetBird, or Wazuh
+to a version that `versions/manifest.json` does not mark
 `harness_passed: true`. There is no `--force`.
 
-These five are gated because a break in them is *silent*:
+These four are gated because a break in them is *silent*:
 
 - **Uptime Kuma** — unversioned socket.io API; monitors quietly stop being
   managed and nothing looks wrong
-- **Vaultwarden** — one-way schema migration over the firm's entire vault
+- **Vaultwarden** — one-way schema migration over the firm's entire vault.
+  Single sign-on (Decision 28) is staged behind this same gate: it needs
+  Vaultwarden ≥ 1.34.0 and a harness run that verifies the `SSO_*` behaviour
+  before `modules/keys/sso-mode.sh` will leave `off`
 - **NetBird** — every agent's only path home
-- **Authentik** — the IdP the Sentinel UI depends on
 - **Wazuh** — the detection engine; a broken decoder set reads as "quiet"
+
+Authentik is released and gated by Vibe Auth, not here.
 
 The way past the gate is to run the harness against the target version and cut
 a tag whose manifest says so. Editing the manifest on the host defeats the only
@@ -493,6 +521,6 @@ any licensed Vibe product**. The only paid tier is the MSP/multi-tenant
 commercial license for firms or providers monitoring other firms.
 
 Third-party components keep their own licenses (Wazuh GPLv2, Falco Apache-2.0,
-CrowdSec MIT, OpenSearch Apache-2.0, Greenbone GPL, NetBird BSD-3, Authentik
-MIT, Vaultwarden AGPL-3.0, Uptime Kuma MIT). See the third-party notices for
+CrowdSec MIT, OpenSearch Apache-2.0, Greenbone GPL, NetBird BSD-3,
+Vaultwarden AGPL-3.0, Uptime Kuma MIT). See the third-party notices for
 the full text and the Vaultwarden source offer.

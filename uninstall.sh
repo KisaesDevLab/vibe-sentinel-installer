@@ -114,13 +114,15 @@ export_data() {
   user="$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2 || echo sentinel)"
 
   # --- 1. Every database on the shared instance --------------------------
-  # sentinel holds the compliance record; vaultwarden holds the vault;
-  # vibe_print holds the paper trail; authentik holds the identity config.
+  # sentinel holds the compliance record; vaultwarden holds the vault.
+  # authentik and vibe_print exist only on hosts installed before Decision 27
+  # (identity moved to Vibe Auth) and 2026-08-28 (print moved to SQLite); they
+  # are dumped when present so no older install loses data on the way out.
   mkdir -p "$target/postgres"
   local cid
   cid="$(docker compose -f "$SENTINEL_COMPOSE" --env-file "$SENTINEL_ENV_FILE" ps -q sentinel-db 2>/dev/null | head -n1)"
   if [ -n "$cid" ]; then
-    for db in sentinel authentik vaultwarden vibe_print; do
+    for db in sentinel vaultwarden authentik vibe_print; do
       if docker exec -e PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' "$SENTINEL_ENV_FILE" | cut -d= -f2-)" \
            "$cid" pg_dump -U "$user" -Fc -d "$db" >"$target/postgres/$db.dump" 2>/dev/null; then
         log_ok "  pg_dump $db → postgres/$db.dump ($(du -h "$target/postgres/$db.dump" | cut -f1))"
@@ -190,7 +192,7 @@ export_data() {
       modules: ($modules | split(" ")),
       exported_at: $at,
       contents: {
-        "postgres/": "pg_dump -Fc per database: sentinel (compliance record: incidents, risk assessment, attestations, evidence, disclosure log), authentik (identity config), vaultwarden (password vault), vibe_print (print audit trail). Restore with pg_restore. globals.sql holds roles and grants.",
+        "postgres/": "pg_dump -Fc per database: sentinel (compliance record: incidents, risk assessment, attestations, evidence, disclosure log), vaultwarden (password vault), plus authentik (identity config) and vibe_print (print audit trail) only on installs that predate Decision 27 / 2026-08-28. Restore with pg_restore. globals.sql holds roles and grants.",
         "volumes/": "One tar.gz per docker volume, including the Wazuh indexer event store, Uptime Kuma history, NetBird state, and Vaultwarden attachments and rsa_key*.",
         "host-data.tar.gz": "Certificates, module state, and the preflight risk register from /var/lib/vibe-sentinel.",
         "etc-vibe-sentinel.tar.gz": "Config, .env, and docker secrets. CONTAINS CREDENTIALS — mode 600. Store encrypted."

@@ -6,10 +6,17 @@
 #   sudo bash install.sh [--modules core,runtime,edge,...] [--unattended --config firm.json]
 #
 # Flow: parse args → require root → host preflight → wizard (or config file)
-# → credential preflight (Cloudflare scopes, SMTP, DNS) → secrets + .env(600)
-# → merged compose → Cloudflare provisioning → §2.6 first-boot ordering with
-# a health gate on every step. A failed gate halts with the step name and
-# remediation text; the installer never leaves a half-built stack silently.
+# → credential preflight (Cloudflare scopes, SMTP, DNS, Vibe Auth reachability)
+# → secrets + .env(600) → merged compose → Cloudflare provisioning → §2.6
+# first-boot ordering with a health gate on every step. A failed gate halts
+# with the step name and remediation text; the installer never leaves a
+# half-built stack silently.
+#
+# Identity (Decision 27): Sentinel deploys NO identity provider. The firm's one
+# Authentik is deployed and owned by Vibe Auth, which is installed BEFORE
+# Sentinel; preflight/identity.sh gates on its reachability. Registering
+# Sentinel with the broker is the Vibe Appliance console's job (identity.sh
+# register) or a by-hand step per Vibe-Sentinel docs/sso.md.
 
 set -euo pipefail
 
@@ -145,7 +152,8 @@ jq --arg v "${FALCO_PRIVILEGED_FALLBACK:-false}" '.preflight.falco_privileged_fa
 chmod 600 "$SENTINEL_CONFIG"
 
 # ---------------------------------------------------------------------------
-# Preflight — phase B (needs wizard answers: resources, ports, DNS, CF, SMTP)
+# Preflight — phase B (needs wizard answers: resources, ports, DNS, CF, SMTP,
+# Vibe Auth)
 # ---------------------------------------------------------------------------
 log "Preflight (firm inputs)"
 PREFLIGHT_B_FAILED=0
@@ -154,9 +162,10 @@ run_preflight ports.sh      preflight_ports      || PREFLIGHT_B_FAILED=1
 run_preflight dns.sh        preflight_dns        || PREFLIGHT_B_FAILED=1
 run_preflight cloudflare.sh preflight_cloudflare || PREFLIGHT_B_FAILED=1
 run_preflight smtp.sh       preflight_smtp       || PREFLIGHT_B_FAILED=1
+run_preflight identity.sh   preflight_identity   || PREFLIGHT_B_FAILED=1
 [ "$PREFLIGHT_B_FAILED" -eq 0 ] || \
   die "Preflight failed on the firm-supplied inputs — see the FAIL lines above." \
-      "Fix the token scopes / SMTP / DNS issue named above and re-run. Your wizard answers are saved in $SENTINEL_CONFIG."
+      "Fix the token scopes / SMTP / DNS / Vibe Auth issue named above and re-run. Your wizard answers are saved in $SENTINEL_CONFIG."
 
 # ---------------------------------------------------------------------------
 # Generate: secrets, .env (600), staged modules, merged compose
@@ -186,13 +195,12 @@ EMAIL_DOMAIN="${DOMAIN}"
 cf_protect_dashboard "Sentinel Dashboard"  "sentinel.$DOMAIN" "$EMAIL_DOMAIN"
 cf_protect_dashboard "Wazuh Dashboard"     "wazuh.$DOMAIN"    "$EMAIL_DOMAIN"
 cf_protect_dashboard "NetBird Admin"       "nb-admin.$DOMAIN" "$EMAIL_DOMAIN"
-cf_protect_dashboard "Authentik Admin"     "id.$DOMAIN/if/admin/*" "$EMAIL_DOMAIN"
 
 # ---------------------------------------------------------------------------
 # First-boot ordering (§2.6) — every step gated on health, halt on failure:
-# Postgres/Redis → Authentik → certs wildcard → Sentinel API/web → Wazuh
-# indexer → manager → dashboard → ntfy → CrowdSec → Falco → mesh → keys →
-# pulse → print → scan.
+# Postgres/Redis → certs wildcard → Sentinel API/web → Wazuh indexer →
+# manager → dashboard → ntfy → CrowdSec → Falco → mesh → keys → pulse →
+# print → scan. (No identity step: Vibe Auth is already up — Decision 27.)
 # ---------------------------------------------------------------------------
 up() { compose_cmd up -d --no-deps "$@"; }
 
@@ -207,26 +215,25 @@ wait_healthy "Redis (sentinel-redis)" 60 \
   "Redis failed to start — check container logs." \
   check_redis_ready sentinel-redis
 
-# 2. Authentik (bootstrap tenant, QI admin, groups, OIDC apps)
-up authentik-server authentik-worker
-wait_healthy "Authentik (id.$DOMAIN)" 420 \
-  "Authentik did not come healthy. Verify AUTHENTIK_SECRET_KEY in $SENTINEL_ENV_FILE and that the authentik database was created (docker compose logs sentinel-db)." \
-  check_http_ok "http://127.0.0.1:9000/-/health/ready/" insecure
-
-# 3. Certs sidecar — ACME DNS-01 wildcard must exist before mesh-only TLS services
+# 2. Certs sidecar — ACME DNS-01 wildcard must exist before mesh-only TLS services
 up sentinel-certs
 wait_healthy "Wildcard certificate (*.${DOMAIN} via ACME DNS-01)" 600 \
   "The lego sidecar could not obtain the wildcard certificate. Check the Cloudflare token's Zone DNS:Edit scope and outbound 443 to Let's Encrypt; logs: docker compose logs sentinel-certs" \
   check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
 
-# 4. Sentinel API / web / worker
+# 3. Sentinel API / web / worker
+# /var/log/vibe is the vibe-auth-json-v1 transport: sentinel-api appends one
+# JSON line per sign-in event to sentinel-auth.log and the Wazuh agent and
+# CrowdSec on the host read /var/log/vibe/*-auth.log. 0750 root:adm so the
+# host readers in `adm` can read it and nothing else can.
+install -d -m 0750 -o root -g adm /var/log/vibe 2>/dev/null || install -d -m 0750 /var/log/vibe
 up sentinel-api sentinel-worker sentinel-web
 wait_healthy "Sentinel API" 300 \
   "sentinel-api failed its /healthz. Check DB migration logs: docker compose logs sentinel-api" \
   check_http_ok "http://127.0.0.1:8081/healthz"
 
-# 4a. Break-glass Owner (plan §2.3). This is the only credential that does not
-# depend on Authentik, which is the whole point of it — so it is displayed once,
+# 3a. Break-glass Owner (plan §2.3). This is the only credential that does not
+# depend on Vibe Auth, which is the whole point of it — so it is displayed once,
 # here, and never again. Only an argon2 hash and an encrypted TOTP secret are
 # stored; a re-run rotates rather than reveals. Any use raises SENT-V-SENT-001.
 #
@@ -253,7 +260,7 @@ else
   die "Break-glass provisioning failed. The stack is up but has no recovery account; fix this before handing the system over: pnpm break-glass --email <qi-email>"
 fi
 
-# 5-7. Wazuh: indexer → manager → dashboard
+# 4-6. Wazuh: indexer → manager → dashboard
 up wazuh-indexer
 wait_healthy "Wazuh indexer (OpenSearch)" 600 \
   "OpenSearch did not go green. Verify vm.max_map_count=262144 (preflight set it) and free RAM; logs: docker compose logs wazuh-indexer" \
@@ -267,13 +274,13 @@ wait_healthy "Wazuh dashboard" 420 \
   "The Wazuh dashboard did not come up — it needs the indexer green first; logs: docker compose logs wazuh-dashboard" \
   check_container_healthy wazuh-dashboard
 
-# 8. ntfy
+# 7. ntfy
 up ntfy
 wait_healthy "ntfy push notifications" 120 \
   "ntfy failed to start — docker compose logs ntfy" \
   check_container_healthy ntfy
 
-# 9. CrowdSec (edge)
+# 8. CrowdSec (edge)
 if module_selected edge; then
   up crowdsec cs-firewall-bouncer
   wait_healthy "CrowdSec LAPI" 180 \
@@ -283,7 +290,7 @@ if module_selected edge; then
     log_warn "Cloudflare Worker bouncer deployment reported an issue — see modules/edge/NOTES.md; CrowdSec local blocking is active regardless."
 fi
 
-# 10. Falco (runtime)
+# 9. Falco (runtime)
 if module_selected runtime; then
   up falco falcosidekick
   wait_healthy "Falco runtime detection" 240 \
@@ -291,13 +298,18 @@ if module_selected runtime; then
     check_container_healthy falco
 fi
 
-# 11. Mesh (NetBird + Access bypass policies + DNS)
+# 10. Mesh (NetBird + Access bypass policies + DNS + OIDC client in Vibe Auth)
 if module_selected mesh; then
   up netbird-management netbird-signal netbird-dashboard
   wait_healthy "NetBird management/signal" 300 \
     "NetBird management or signal failed to start — docker compose logs netbird-management netbird-signal" \
     check_all_healthy netbird-management netbird-signal
   bash "$SENTINEL_ETC/modules/mesh/setup-cloudflare.sh"
+  # NetBird authenticates directly against the firm's Authentik (Decision 29).
+  # With an API token this creates the provider; without one it prints the
+  # manual steps. Either way the mesh is up, so a failure here is a warning.
+  bash "$SENTINEL_ETC/modules/mesh/setup-identity.sh" || \
+    log_warn "NetBird's OIDC client in Authentik could not be set up automatically — follow the manual steps printed above (modules/mesh/setup-identity.sh)."
   # Rebind mesh-only listeners to the real mesh IP now that the mesh exists.
   MESH_IP="$(ip -4 addr show wt0 2>/dev/null | awk '/inet /{sub(/\/.*/,"",$2); print $2; exit}')"
   if [ -n "${MESH_IP:-}" ]; then
@@ -312,7 +324,7 @@ if module_selected mesh; then
   fi
 fi
 
-# 12. Keys (Vaultwarden)
+# 11. Keys (Vaultwarden)
 if module_selected keys; then
   up vaultwarden
   wait_healthy "Vaultwarden" 240 \
@@ -323,7 +335,7 @@ if module_selected keys; then
   fi
 fi
 
-# 13. Pulse (Uptime Kuma)
+# 12. Pulse (Uptime Kuma)
 if module_selected pulse; then
   up uptime-kuma
   wait_healthy "Uptime Kuma" 240 \
@@ -331,7 +343,7 @@ if module_selected pulse; then
     check_container_healthy uptime-kuma
 fi
 
-# 14. Print (Vibe Print)
+# 13. Print (Vibe Print)
 if module_selected print; then
   up vibe-printer
   wait_healthy "Vibe Print gateway" 300 \
@@ -339,7 +351,7 @@ if module_selected print; then
     check_container_healthy vibe-printer
 fi
 
-# 15. Scan (Greenbone)
+# 14. Scan (Greenbone)
 if module_selected scan; then
   up gb-pg gb-redis gb-mqtt gvmd ospd-openvas gsa
   wait_healthy "Greenbone (gvmd + web UI)" 900 \
@@ -360,5 +372,6 @@ fi
 
 hr 2>/dev/null || true
 log_ok "Vibe Sentinel is up. Dashboard: https://sentinel.$DOMAIN (behind Cloudflare Access)"
-log    "Authentik first login: $(config_get '.firm.qi_email') / password in $SECRETS_DIR/authentik_bootstrap_pw"
+VIBE_AUTH_URL="$(config_get '.identity.vibe_auth_url')"
+log    "Identity: Vibe Auth at $VIBE_AUTH_URL. Register Sentinel from the Appliance console (Single sign-on panel) or by hand per Vibe-Sentinel docs/sso.md; until then only the break-glass accounts can sign in."
 log    "Next: generate endpoint bundles with lite/generate-lite.sh and enroll workstations."

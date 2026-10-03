@@ -11,9 +11,10 @@
 #   1. PLAN      Diff the deployed image set against the target manifest and
 #                print exactly what will change. Nothing is touched yet.
 #   2. GATE      Refuse the upgrade outright if a harness-gated image
-#                (Uptime Kuma, Vaultwarden, NetBird, Authentik, Wazuh) moves to
-#                a version the harness has not passed. See the reasoning in
-#                versions/manifest.json → harness_gating.
+#                (Uptime Kuma, Vaultwarden, NetBird, Wazuh) moves to a version
+#                the harness has not passed. See the reasoning in
+#                versions/manifest.json → harness_gating. (Authentik is
+#                released and gated by Vibe Auth — Decision 27.)
 #   3. SNAPSHOT  Take a pre-upgrade backup — Vibe Vault if the firm runs it,
 #                the built-in restic job if not. An upgrade without a restore
 #                point is not an upgrade, it is a gamble with the firm's
@@ -150,12 +151,12 @@ CHANGED_IMAGES="${CHANGED_IMAGES# }"
 # ---------------------------------------------------------------------------
 # 2. THE HARNESS GATE
 #
-# Five families are gated because a break in them is SILENT, not loud:
+# Four families are gated because a break in them is SILENT, not loud:
 #   uptime-kuma  unversioned socket.io API — monitors quietly stop being managed
 #   vaultwarden  one-way schema migration over the firm's entire credential set
 #   netbird      every agent's only path home
-#   authentik    the IdP the Sentinel UI depends on
 #   wazuh        the detection engine itself; a broken decoder set reads as "quiet"
+# (Authentik is released and gated by Vibe Auth — Decision 27.)
 #
 # There is no --force. A gate you can wave through is not a gate; the way past
 # it is to run the harness against the target version and set harness_passed.
@@ -179,13 +180,12 @@ if [ -n "$GATE_BLOCKED" ]; then
       "Run the detection/integration harness against the target version, then set
    .images[\"<name>\"].harness_passed = true in the TAGGED manifest and cut a new
    tag. Do not edit the manifest on this host to get past this — the whole point
-   of the gate is that these five break silently:
+   of the gate is that these four break silently:
      uptime-kuma  monitors stop being managed and nothing looks wrong
      vaultwarden  schema migration is one-way, over the firm's whole vault
      netbird      agents lose their only path home
-     authentik    the Sentinel UI's IdP
      wazuh        the detection engine; a broken decoder set reads as 'quiet'
-   To upgrade everything else now, cut a manifest that leaves these five pinned
+   To upgrade everything else now, cut a manifest that leaves these four pinned
    at their current versions and re-run."
 fi
 
@@ -234,7 +234,7 @@ take_restic_snapshot() {
   log "Taking a pre-upgrade restic snapshot with the built-in backup job."
   local workdir db
   workdir="$(mktemp -d)"
-  for db in sentinel authentik vaultwarden vibe_print; do
+  for db in sentinel vaultwarden; do
     compose_cmd exec -T sentinel-db pg_dump -U "$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" | cut -d= -f2)" \
       -Fc -d "$db" >"$workdir/$db.dump" 2>/dev/null \
       || log_warn "pg_dump $db failed (the database may not exist for the selected modules)"
@@ -311,11 +311,6 @@ wait_healthy "Postgres (sentinel-db)" 300 \
 wait_healthy "Redis (sentinel-redis)" 60 \
   "Redis did not come back — check container logs." \
   check_redis_ready sentinel-redis
-
-up authentik-server authentik-worker
-wait_healthy "Authentik" 420 \
-  "Authentik did not come healthy after the upgrade. Authentik release trains rename settings between versions — check docker compose logs authentik-server." \
-  check_http_ok "http://127.0.0.1:9000/-/health/ready/" insecure
 
 up sentinel-certs
 wait_healthy "Wildcard certificate" 300 \

@@ -52,9 +52,6 @@ secret_value() { cat "$SECRETS_DIR/$1"; }
 
 generate_core_secrets() {
   ensure_secret_file pg_password             openssl rand -hex 24 >/dev/null
-  ensure_secret_file authentik_secret_key    openssl rand -hex 32 >/dev/null
-  ensure_secret_file authentik_bootstrap_pw  openssl rand -base64 18 >/dev/null
-  ensure_secret_file authentik_bootstrap_token openssl rand -hex 32 >/dev/null
   ensure_secret_file wazuh_api_password      openssl rand -base64 18 >/dev/null
   ensure_secret_file wazuh_enrollment_pw     openssl rand -hex 16 >/dev/null
   ensure_secret_file restic_password         openssl rand -hex 24 >/dev/null
@@ -82,6 +79,20 @@ generate_core_secrets() {
   [ -f "$SECRETS_DIR/smtp_password" ] || ( umask 077; : >"$SECRETS_DIR/smtp_password" )
   chmod 600 "$SECRETS_DIR/smtp_password"
 
+  # Authentik API token (Decision 27): a view-only service-account token in the
+  # firm's Vibe Auth Authentik, used by the worker's identity-reconciliation
+  # check and by modules/mesh/setup-identity.sh. Optional - empty means the
+  # check reports "not configured" and NetBird's provider is created by hand.
+  # Kept as a file like the other wizard-supplied credentials; a value given on
+  # this run replaces the file, a blank one leaves an earlier token in place.
+  local ak_token
+  ak_token="$(config_get '.identity.authentik_api_token')"
+  if [ -n "$ak_token" ]; then
+    ( umask 077; printf '%s' "$ak_token" >"$SECRETS_DIR/authentik_api_token" )
+  fi
+  [ -f "$SECRETS_DIR/authentik_api_token" ] || ( umask 077; : >"$SECRETS_DIR/authentik_api_token" )
+  chmod 600 "$SECRETS_DIR/authentik_api_token"
+
   # Greenbone (scan module, off by default) generates its own credentials so the
   # operator never has to paste them; harmless when the module is not selected.
   ensure_secret_file greenbone_db_password    openssl rand -hex 24 >/dev/null
@@ -91,10 +102,24 @@ generate_core_secrets() {
 # ---------------------------------------------------------------------------
 # .env writer — one merged env for the generated compose. 600 perms, root-owned.
 # ---------------------------------------------------------------------------
+
+# Keys that other tools write into .env AFTER install must survive a wizard
+# re-run or an upgrade, both of which regenerate the file from scratch: the
+# Vibe Appliance console's identity.sh writes VIBE_AUTH_MODE and VIBE_OIDC_*
+# (Decision 27), and modules/keys/sso-mode.sh writes VAULTWARDEN_SSO_MODE and
+# SSO_* (Decision 28). Read the current value back from the file being replaced.
+env_keep() { # KEY [default] -> current value from the existing .env, or default
+  local v
+  v="$(grep -m1 "^$1=" "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+  if [ -n "$v" ]; then printf '%s' "$v"; else printf '%s' "${2:-}"; fi
+}
+
 write_env_file() {
   mkdir -p "$SENTINEL_ETC"
-  local domain mesh_bind smtp_host smtp_port smtp_user smtp_from vw_mode vw_domain
+  local domain mesh_bind smtp_host smtp_port smtp_user smtp_from vw_mode vw_domain vibe_auth_url
   domain="$(config_get '.firm.domain')"
+  vibe_auth_url="$(config_get '.identity.vibe_auth_url')"
+  vibe_auth_url="${vibe_auth_url%/}"
   mesh_bind="$(config_get '.network.mesh_bind_ip' '127.0.0.1')"
   smtp_host="$(config_get '.smtp.host')"
   smtp_port="$(config_get '.smtp.port' '587')"
@@ -114,15 +139,26 @@ write_env_file() {
     echo "MESH_BIND_IP=$mesh_bind"
     echo "TZ=$(config_get '.firm.timezone' 'America/Chicago')"
     echo ""
-    echo "# --- Postgres (single instance; databases sentinel/authentik/vaultwarden) ---"
+    echo "# --- Postgres (single instance; databases sentinel/vaultwarden) ---"
     echo "POSTGRES_USER=sentinel"
     echo "POSTGRES_PASSWORD=$(secret_value pg_password)"
     echo ""
-    echo "# --- Authentik (core; serves Sentinel UI + NetBird only — Decision 21) ---"
-    echo "AUTHENTIK_SECRET_KEY=$(secret_value authentik_secret_key)"
-    echo "AUTHENTIK_BOOTSTRAP_PASSWORD=$(secret_value authentik_bootstrap_pw)"
-    echo "AUTHENTIK_BOOTSTRAP_TOKEN=$(secret_value authentik_bootstrap_token)"
-    echo "AUTHENTIK_BOOTSTRAP_EMAIL=$(config_get '.firm.qi_email')"
+    echo "# --- Identity (Decision 27: Vibe Auth owns the one Authentik; Sentinel deploys none) ---"
+    echo "VIBE_AUTH_URL=$vibe_auth_url"
+    # Rendered literally rather than as a VIBE_AUTH_URL reference: the compose
+    # dotenv parser would expand one, but sso-mode.sh and the mesh renderer
+    # read this file with grep and need the finished value.
+    echo "IDENTITY_ISSUER_BASE=${vibe_auth_url}/auth"
+    echo "AUTHENTIK_API_URL=${vibe_auth_url}/auth"
+    echo "AUTHENTIK_API_TOKEN=$(secret_value authentik_api_token)"
+    echo "# Written by the Appliance console (identity.sh register) or by hand — see Vibe-Sentinel docs/sso.md"
+    echo "VIBE_AUTH_MODE=$(env_keep VIBE_AUTH_MODE)"
+    echo "VIBE_OIDC_ISSUER=$(env_keep VIBE_OIDC_ISSUER)"
+    echo "VIBE_OIDC_CLIENT_ID=$(env_keep VIBE_OIDC_CLIENT_ID)"
+    echo "VIBE_OIDC_CLIENT_SECRET=$(env_keep VIBE_OIDC_CLIENT_SECRET)"
+    echo "VIBE_OIDC_PUBLIC_URL=$(env_keep VIBE_OIDC_PUBLIC_URL "https://sentinel.${domain}")"
+    echo "VIBE_OIDC_INTERNAL_BASE=$(env_keep VIBE_OIDC_INTERNAL_BASE)"
+    echo "VAULTWARDEN_SSO_MODE=$(env_keep VAULTWARDEN_SSO_MODE off)"
     echo ""
     echo "# --- SMTP relay (wizard-collected; preflight-verified) ---"
     echo "SMTP_HOST=$smtp_host"
@@ -142,6 +178,9 @@ write_env_file() {
     echo "VAULTWARDEN_MODE=$vw_mode"
     echo "VAULTWARDEN_DOMAIN=$vw_domain"
     echo "EVENTS_DAYS_RETAIN=$(config_get '.modules.keys.events_days_retain' '1095')"
+    # SSO_* lines exist only while VAULTWARDEN_SSO_MODE is mixed/sso_only; they
+    # are owned by modules/keys/sso-mode.sh and carried over verbatim.
+    grep -E '^SSO_[A-Z_]+=' "$SENTINEL_ENV_FILE" 2>/dev/null || true
     echo ""
     echo "# --- Backups (core built-in restic, profile no-vault) ---"
     echo "RESTIC_PASSWORD=$(secret_value restic_password)"

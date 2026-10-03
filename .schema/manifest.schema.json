@@ -224,6 +224,11 @@
           "maxLength": 200,
           "description": "Path to 308-redirect the bare `/` to, for an app that serves nothing at its own root. Emitted only on ROOT-SERVED surfaces — the per-app Caddy vhost (subdomain-per-app mode, and rootServedOnly apps in single-host mode) and the app's emergency-proxy frontend — because those are the only places the appliance sends an operator to a bare `/`. Path-mounted apps are unaffected: their prefix handler already lands inside the app. Vibe-Printer is the motivating case: its API is at /v1 and its admin SPA is mounted at /admin, so `/` is a bare 404 and every URL the console advertises for it would be broken. Prefer fixing the app to serve something useful at its root; this exists so an app that cannot is still openable."
         },
+        "stripPrefix": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether Caddy strips `/<prefix>` before proxying to `default_upstream` and `matchers` in path-mounted modes (LAN, Tailscale, single-host domain). Default true: the app sees `/api/...` and serves itself at its own root. Set false for an app that serves itself UNDER the prefix (reads it from an env var such as VIBE_AUTH_BASE_PATH and mounts every route beneath it), so the upstream receives `/<prefix>/...` unchanged. vibe-auth is the motivating case: its setup wizard and admin console live at /vibe-auth/setup and /vibe-auth/admin inside the broker, and stripping left them unreachable. Ignored in subdomain-per-app mode, where the app is root-served and there is no prefix."
+        },
         "deny_paths": {
           "type": "array",
           "minItems": 1,
@@ -244,6 +249,99 @@
               "streaming": { "type": "boolean" }
             }
           }
+        },
+        "mounts": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Absolute paths this app owns at the HOST level, proxied WITHOUT prefix stripping — for an upstream that serves itself under that path (authentik with AUTHENTIK_WEB__PATH=/auth/). Emitted as a top-level `handle <path>/*` in every path-mounted mode (LAN, Tailscale, single-host domain) and inside the app's own vhost in subdomain-per-app mode. Unlike `matchers` (which live under the app's /<prefix>/ handler and see the stripped path) a mount is reachable at `<host><path>/...` directly. Paths must be unique across enabled apps.",
+          "items": {
+            "type": "object",
+            "required": ["path", "upstream"],
+            "additionalProperties": false,
+            "properties": {
+              "path":      { "type": "string", "pattern": "^/[a-z0-9][a-z0-9-]*$", "maxLength": 40 },
+              "upstream":  { "type": "string", "pattern": "^[a-z0-9.-]+:[0-9]+$" },
+              "streaming": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+
+    "provides": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["identity"] },
+      "uniqueItems": true,
+      "description": "Capabilities this app offers to other apps. `identity` = the Vibe Auth single sign-on broker (console/manifests/vibe-auth.json). Consumers name the capability in `requires`; bootstrap.sh orders enabled apps so providers start before consumers, exactly like requiredApps but soft (see `requires`)."
+    },
+    "requires": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["identity"] },
+      "uniqueItems": true,
+      "description": "Capabilities this app CAN use when a provider is enabled. Affects install/boot order only — the app installs and runs fine without the provider present (Vibe Auth D11: a product stays on local sign-in until the firm flips it). Contrast requiredApps, which refuses the enable."
+    },
+    "sso": {
+      "type": "object",
+      "required": ["capable"],
+      "additionalProperties": false,
+      "description": "Vibe Auth integration contract for a product that embeds @kisaes/vibe-auth. When vibe-auth is enabled, lib/identity.sh registers the product with the broker (POST /registrations), writes the returned VIBE_OIDC_* block into /opt/vibe/env/<slug>.env, recreates the product and provisions its break-glass local admin. VIBE_AUTH_MODE is never written by registration (D11); the firm changes it from the console Identity panel or the product's own Settings → Authentication page.",
+      "properties": {
+        "capable":       { "type": "boolean" },
+        "redirectPaths": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^/.+$" }, "default": ["/auth/oidc/callback"] },
+        "logoutPaths":   { "type": "array", "items": { "type": "string", "pattern": "^/.+$" }, "default": ["/auth/oidc/backchannel"] },
+        "publicPaths": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^/.*$" },
+          "description": "Machine endpoints (webhooks, health, API-key routes) that bypass the optional Caddy edge gate (D10). Ignored unless edgeGate is true."
+        },
+        "edgeGate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt-in Caddy forward_auth in front of the whole app via authentik's embedded outpost (D10). Off by default: the app's own middleware already enforces sign-in; the gate adds defence in depth for apps with weak local auth."
+        },
+        "authViaDefaultUpstream": {
+          "type": "boolean",
+          "default": false,
+          "description": "The product's OWN web tier proxies the engine routes (/auth/oidc/*, /auth/status, /auth/settings*, /auth/me) to its api tier inside the image, so the appliance adds no /auth/* matcher even though sso.internalUrl names a different service than routing.default_upstream. vibe-time-billing is the case this exists for: it serves /auth/login, /auth/verify and /auth/reset-password from its own SPA, so a blanket /auth/* matcher would break those pages. Set it only when the image really proxies - without that and without a matcher, the OIDC callback lands on the SPA and sign-in fails."
+        },
+        "breakglassService": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "Container to `docker exec` the break-glass CLI in. Defaults to <slug>-server."
+        },
+        "internalUrl": {
+          "type": "string",
+          "pattern": "^https?://[a-z0-9.-]+(:[0-9]+)?(/.*)?$",
+          "description": "Container-internal base URL of the tier that serves the product's /auth/* routes (e.g. http://vibe-tb-server:3001, no path prefix because Caddy strips it). authentik POSTs back-channel logout tokens here over vibe_net, never via the public edge. Defaults to http://<routing.default_upstream>."
+        },
+        "breakglassCommand": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "Argv run inside breakglassService to (idempotently) ensure the vibe-breakglass local admin and print {username,password} JSON. Defaults to [\"npx\",\"vibe-auth\",\"breakglass\",\"ensure\",\"--json\"]. Distroless images point this at their own node entrypoint. identity.sh swaps the literal \"ensure\" element for \"rotate\", \"status\" and \"verify\"."
+        },
+        "breakglassIdentifier": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "What the operator types at the product's /login/local page for the break-glass account. Default \"vibe-breakglass\". Products that sign people in by email AND validate the field as an email reject the bare username, so they name the full address here (a dotted domain, never @localhost). Shown on the Single sign-on panel, in the break-glass banner and in CREDENTIALS.txt."
+        },
+        "breakglassStatusCommand": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "Optional argv run inside breakglassService that prints one JSON line {exists,active,admin,secondFactorEnrolled?,locked?,mustChangePassword?,ready} for the break-glass account and exits 0 whenever it has an answer. For products with readiness rules the package CLI cannot know (Vibe 1040: a mandatory second factor). Merged with `breakglass status` by `identity.sh breakglass-status`. No shell."
+        },
+        "recreate": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "description": "Compose services that read the identity settings (VIBE_AUTH_MODE, VIBE_OIDC_*), normally just the tier that serves /auth/*. `identity.sh register|rotate|mode|disable|rebase` recreates ONLY these. Without it every overlay service except one-shots (restart: \"no\") is recreated, which still bounces queue workers mid-job."
+        },
+        "minBroker": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "description": "Lowest vibe-auth broker version this product can be registered against. 1.0.4 for any product that requires MFA at the identity provider (VIBE_OIDC_REQUIRE_MFA_AMR=true): on an older broker a sign-in that ENROLS a second factor carries no amr \"mfa\", so every user's first sign-in is refused."
         }
       }
     },
@@ -536,7 +634,7 @@
           "description": "1 = inline-editable form field; 2 = read-only with copy-paste rotation hint; 3 = not surfaced (default)."
         },
         "category": {
-          "enum": ["Network", "Email & SMS", "Backup", "AI", "Time & Logging", "System", "Application", "Compliance"],
+          "enum": ["Network", "Email & SMS", "Backup", "AI", "Time & Logging", "System", "Application", "Compliance", "Identity"],
           "description": "Settings page tab. Required for tier 1."
         },
         "label":     { "type": "string", "minLength": 1, "maxLength": 80 },

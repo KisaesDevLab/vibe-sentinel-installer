@@ -1,7 +1,7 @@
 #!/bin/sh
 # sentinel-certs sidecar: obtain and renew the *.<domain> wildcard via ACME
 # DNS-01 through the Cloudflare API (lego), then distribute to the shared
-# /certs volume consumed by Vaultwarden, Uptime Kuma, Vibe Print, Authentik,
+# /certs volume consumed by Vaultwarden, Uptime Kuma, Vibe Print,
 # and the Sentinel UI (plan §2.6 "DNS and TLS plan" — no private CA anywhere).
 #
 # Renewal failure surfaces as SENT-U-003 / SENT-V-SENT-001 (cert-age monitor).

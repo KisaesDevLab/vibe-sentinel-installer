@@ -62,7 +62,7 @@ cf_provision_hostnames() { # tunnel-id mesh-ip vaultwarden-mode(tunnel|mesh_only
   tunnel_cname="${tunnel_id}.cfargotunnel.com"
 
   local h
-  for h in sentinel wazuh id nb nb-signal nb-admin status; do
+  for h in sentinel wazuh nb nb-signal nb-admin status; do
     cf_ensure_dns_record "$h.$domain" CNAME "$tunnel_cname" true
   done
   if [ "$vw_mode" = "mesh_only" ]; then
@@ -110,7 +110,6 @@ cf_configure_tunnel_ingress() { # tunnel-id vaultwarden-mode
       [
         {hostname:("sentinel." + $d),  service:"http://sentinel-web:8080"},
         {hostname:("wazuh." + $d),     service:"https://wazuh-dashboard:5601", originRequest:{noTLSVerify:true}},
-        {hostname:("id." + $d),        service:"http://authentik-server:9000"},
         {hostname:("nb." + $d),        service:"http://netbird-management:80",  originRequest:{http2Origin:true}},
         {hostname:("nb-signal." + $d), service:"http://netbird-signal:80",      originRequest:{http2Origin:true}},
         {hostname:("nb-admin." + $d),  service:"http://netbird-dashboard:80"},

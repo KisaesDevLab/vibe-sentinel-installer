@@ -6,7 +6,7 @@ COMPOSE="${SENTINEL_COMPOSE:-/etc/vibe-sentinel/compose.yml}"
 ENVF="${SENTINEL_ENV_FILE:-/etc/vibe-sentinel/.env}"
 
 ok=0
-for svc in sentinel-db sentinel-redis authentik-server sentinel-api sentinel-web \
+for svc in sentinel-db sentinel-redis sentinel-api sentinel-web \
            sentinel-certs cloudflared ntfy wazuh-indexer wazuh-manager wazuh-dashboard; do
   cid="$(docker compose -f "$COMPOSE" --env-file "$ENVF" ps -q "$svc" 2>/dev/null | head -n1)"
   if [ -z "$cid" ]; then echo "FAIL $svc: not running"; ok=1; continue; fi

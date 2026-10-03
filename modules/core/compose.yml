@@ -1,7 +1,11 @@
 # modules/core/compose.yml — Vibe Sentinel core (required module).
-# sentinel web/api/worker/db/redis + Authentik + certs sidecar + ntfy +
+# sentinel web/api/worker/db/redis + certs sidecar + ntfy +
 # Wazuh manager/indexer/dashboard + cloudflared tunnel connector +
 # built-in restic backup job (profile "no-vault", §2.4).
+#
+# No identity provider here (Decision 27): the firm's one Authentik is deployed
+# and owned by Vibe Auth, and the Sentinel API consumes it through the
+# VIBE_OIDC_* block below. Wazuh and Uptime Kuma keep their own admin logins.
 #
 # All images are ${IMG_*} variables resolved from versions/manifest.json
 # (digest-pinned once Phase 0 pins land). Cross-module ordering is enforced
@@ -16,7 +20,6 @@ networks:
 volumes:
   pg-data:
   redis-data:
-  authentik-media:
   wazuh-manager-config:
   wazuh-manager-data:
   wazuh-indexer-data:
@@ -36,9 +39,9 @@ secrets:
     file: /etc/vibe-sentinel/secrets/restic_password
 
 services:
-  # --- PostgreSQL 16: ONE instance; init script creates the sentinel,
-  # --- authentik and vaultwarden databases (plan §2.1/§2.4). The print
-  # --- module is SQLite and has no database here.
+  # --- PostgreSQL 16: ONE instance; init script creates the sentinel and
+  # --- vaultwarden databases (plan §2.1/§2.4). The print module is SQLite
+  # --- and has no database here.
   sentinel-db:
     image: ${IMG_POSTGRES}
     restart: unless-stopped
@@ -70,55 +73,10 @@ services:
       timeout: 5s
       retries: 6
 
-  # --- Authentik (core, not mesh — Decision R2). Serves Sentinel UI + NetBird
-  # --- only (Decision 21). Bootstrap env creates tenant + QI admin.
-  authentik-server:
-    image: ${IMG_AUTHENTIK}
-    restart: unless-stopped
-    command: server
-    environment:
-      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
-      AUTHENTIK_POSTGRESQL__HOST: sentinel-db
-      AUTHENTIK_POSTGRESQL__USER: ${POSTGRES_USER}
-      AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
-      AUTHENTIK_POSTGRESQL__NAME: authentik
-      AUTHENTIK_REDIS__HOST: sentinel-redis
-      AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD}
-      AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN}
-      AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL}
-      AUTHENTIK_EMAIL__HOST: ${SMTP_HOST}
-      AUTHENTIK_EMAIL__PORT: ${SMTP_PORT}
-      AUTHENTIK_EMAIL__USERNAME: ${SMTP_USERNAME}
-      AUTHENTIK_EMAIL__USE_TLS: "true"
-      AUTHENTIK_EMAIL__FROM: ${SMTP_FROM}
-    volumes:
-      - authentik-media:/media
-    networks: [sentinel]
-    healthcheck:
-      test: ["CMD", "ak", "healthcheck"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
-
-  authentik-worker:
-    image: ${IMG_AUTHENTIK}
-    restart: unless-stopped
-    command: worker
-    environment:
-      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
-      AUTHENTIK_POSTGRESQL__HOST: sentinel-db
-      AUTHENTIK_POSTGRESQL__USER: ${POSTGRES_USER}
-      AUTHENTIK_POSTGRESQL__PASSWORD: ${POSTGRES_PASSWORD}
-      AUTHENTIK_POSTGRESQL__NAME: authentik
-      AUTHENTIK_REDIS__HOST: sentinel-redis
-    volumes:
-      - authentik-media:/media
-    networks: [sentinel]
-
   # --- sentinel-certs: ACME DNS-01 wildcard sidecar (lego + Cloudflare).
   # --- Obtains *.<domain>, renews daily, distributes into the shared certs
-  # --- dir consumed by Vaultwarden, Uptime Kuma, Vibe Print, Authentik, UI.
+  # --- dir consumed by Vaultwarden, Uptime Kuma, Vibe Print and the UI.
+  # --- (Authentik is not a consumer: Vibe Auth serves it on its own host.)
   sentinel-certs:
     image: ${IMG_LEGO}
     restart: unless-stopped
@@ -150,8 +108,22 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@sentinel-db:5432/sentinel
       REDIS_URL: redis://sentinel-redis:6379
       API_SECRET: ${SENTINEL_API_SECRET}
-      AUTHENTIK_URL: http://authentik-server:9000
       SENTINEL_DOMAIN: ${SENTINEL_DOMAIN}
+      # Behind cloudflared the client address arrives in X-Forwarded-For.
+      TRUST_PROXY: "true"
+      # vibe-auth-json-v1 transport: one JSON line per sign-in event, read on
+      # the host by the Wazuh agent and CrowdSec (/var/log/vibe/*-auth.log).
+      AUTH_LOG_PATH: /var/log/vibe/sentinel-auth.log
+      # Identity (Decision 27). Written into .env by the Vibe Appliance
+      # console's `identity.sh register` or by hand (Vibe-Sentinel docs/sso.md);
+      # empty until then, which leaves only the break-glass accounts able to
+      # sign in.
+      VIBE_AUTH_MODE: ${VIBE_AUTH_MODE}
+      VIBE_OIDC_ISSUER: ${VIBE_OIDC_ISSUER}
+      VIBE_OIDC_CLIENT_ID: ${VIBE_OIDC_CLIENT_ID}
+      VIBE_OIDC_CLIENT_SECRET: ${VIBE_OIDC_CLIENT_SECRET}
+      VIBE_OIDC_PUBLIC_URL: ${VIBE_OIDC_PUBLIC_URL}
+      VIBE_OIDC_INTERNAL_BASE: ${VIBE_OIDC_INTERNAL_BASE}
       SMTP_HOST: ${SMTP_HOST}
       SMTP_PORT: ${SMTP_PORT}
       SMTP_USERNAME: ${SMTP_USERNAME}
@@ -161,6 +133,8 @@ services:
       WAZUH_API_PASSWORD: ${WAZUH_API_PASSWORD}
     volumes:
       - /etc/vibe-sentinel/preflight-risks.json:/etc/vibe-sentinel/preflight-risks.json:ro
+      # Host dir created by install.sh (mode 0750) before this service starts.
+      - /var/log/vibe:/var/log/vibe
     networks: [sentinel]
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
@@ -178,6 +152,10 @@ services:
       REDIS_URL: redis://sentinel-redis:6379
       OPENSEARCH_URL: https://wazuh-indexer:9200
       AI_MODE: ${SENTINEL_AI_MODE}
+      # Identity-reconciliation check reads ${AUTHENTIK_API_URL}/api/v3/ with a
+      # view-only token; an empty token makes the check report "not configured".
+      AUTHENTIK_API_URL: ${AUTHENTIK_API_URL}
+      AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN}
     networks: [sentinel]
 
   sentinel-web:

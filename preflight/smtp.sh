@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # preflight/smtp.sh — sends a real test message through the firm's SMTP relay
-# via curl smtp:// (plan §2.6: Vaultwarden invites, Authentik enrollment, and
-# email alerts all depend on it, so it is verified before anything is pulled).
+# via curl smtp:// (plan §2.6: Vaultwarden invites and email alerts depend on
+# it, so it is verified before anything is pulled).
 # shellcheck shell=bash
 
 preflight_smtp() {
@@ -28,7 +28,7 @@ preflight_smtp() {
     printf 'Date: %s\r\n' "$(date -R)"
     printf '\r\n'
     printf 'This is the Vibe Sentinel installer verifying the SMTP relay before install.\r\n'
-    printf 'If you received this, alert email, Vaultwarden invites, and Authentik enrollment mail will work.\r\n'
+    printf 'If you received this, alert email and Vaultwarden invites will work.\r\n'
   } >"$msg"
 
   local -a args=(-sS --max-time 30 --mail-from "$from" --mail-rcpt "$rcpt" --upload-file "$msg")

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Minimal built-in restic backup job (§2.4, profile "no-vault").
 # For firms WITHOUT Vibe Vault, so Sentinel is never unbacked. Backs up, with
-# a per-dataset restic tag: all Postgres databases (sentinel, authentik,
-# vaultwarden) via pg_dump, plus the Sentinel data dir (certs, module state)
+# a per-dataset restic tag: all Postgres databases (sentinel, vaultwarden)
+# via pg_dump, plus the Sentinel data dir (certs, module state)
 # and the print gateway's SQLite. Runs once daily inside the firm's backup
 # window.
 #
@@ -36,7 +36,7 @@ while true; do
   if [ "$today" != "$LAST_RUN_DAY" ] && in_window; then
     echo "[backup] starting daily restic run ($today, window $WINDOW)"
     workdir=$(mktemp -d)
-    for db in sentinel authentik vaultwarden; do
+    for db in sentinel vaultwarden; do
       echo "[backup] pg_dump $db"
       pg_dump -Fc -d "$db" -f "$workdir/$db.dump" || echo "[backup] WARN: pg_dump $db failed" >&2
     done

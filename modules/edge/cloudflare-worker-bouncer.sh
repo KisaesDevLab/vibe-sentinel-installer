@@ -46,7 +46,7 @@ curl -sS -X PUT "$CF_API/accounts/$ACCOUNT_ID/workers/scripts/$WORKER_NAME" \
   || { echo "[edge] Worker upload failed — the token may lack Workers Scripts:Edit (see NOTES.md)"; exit 1; }
 
 # Route every tunnel-published hostname through the Worker.
-for host in "sentinel.$DOMAIN" "id.$DOMAIN" "nb.$DOMAIN" "nb-signal.$DOMAIN" "vault.$DOMAIN"; do
+for host in "sentinel.$DOMAIN" "nb.$DOMAIN" "nb-signal.$DOMAIN" "vault.$DOMAIN"; do
   curl -sS -X POST "$CF_API/zones/$ZONE_ID/workers/routes" \
     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
     --data "{\"pattern\":\"$host/*\",\"script\":\"$WORKER_NAME\"}" >/dev/null || true

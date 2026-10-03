@@ -64,7 +64,7 @@ preflight_cloudflare() { # uses config: .firm.domain, .cloudflare.api_token
   if _cfp_call GET "/accounts/$account_id/cfd_tunnel?is_deleted=false&per_page=1" | _cfp_success; then
     pf_pass "Scope OK: Cloudflare Tunnel (tunnel list readable; edit verified at tunnel creation)."
   else
-    pf_fail "Scope missing: Cloudflare Tunnel Edit. The dashboard, Authentik, and NetBird are published only through a tunnel. Add 'Account → Cloudflare Tunnel → Edit' to the token."
+    pf_fail "Scope missing: Cloudflare Tunnel Edit. The dashboards and NetBird are published only through a tunnel. Add 'Account → Cloudflare Tunnel → Edit' to the token."
     failed=1
   fi
 

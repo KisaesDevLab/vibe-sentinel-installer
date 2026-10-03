@@ -1,12 +1,12 @@
 {
-  "_comment": "NetBird management config template. Installer fills OIDC values from the Authentik NetBird provider (device flow enabled for headless peers — Phase 6M). Relay stanza intentionally ABSENT: direct-only by default (Decision 17); relay/setup adds it only after failed NAT test + QI consent.",
+  "_comment": "NetBird management config template. setup-cloudflare.sh renders __SENTINEL_DOMAIN__ from the firm domain and __IDENTITY_ISSUER_BASE__ from IDENTITY_ISSUER_BASE in /etc/vibe-sentinel/.env - the firm's Authentik as served by Vibe Auth (Decisions 27/29); NetBird talks to it directly. The OIDC provider itself (public client `netbird`, PKCE, device code flow for headless peers) is created by setup-identity.sh. Relay stanza intentionally ABSENT: direct-only by default (Decision 17); relay/setup adds it only after failed NAT test + QI consent.",
   "Stuns": [{ "Proto": "udp", "URI": "stun:stun.cloudflare.com:3478" }],
   "TURNConfig": { "Turns": [], "TimeBasedCredentials": false },
   "Signal": { "Proto": "https", "URI": "nb-signal.__SENTINEL_DOMAIN__:443" },
   "HttpConfig": {
-    "AuthIssuer": "https://id.__SENTINEL_DOMAIN__/application/o/netbird/",
+    "AuthIssuer": "__IDENTITY_ISSUER_BASE__/application/o/netbird/",
     "AuthAudience": "netbird",
-    "OIDCConfigEndpoint": "https://id.__SENTINEL_DOMAIN__/application/o/netbird/.well-known/openid-configuration"
+    "OIDCConfigEndpoint": "__IDENTITY_ISSUER_BASE__/application/o/netbird/.well-known/openid-configuration"
   },
   "IdpManagerConfig": null,
   "DeviceAuthorizationFlow": {
@@ -14,8 +14,8 @@
     "ProviderConfig": {
       "Audience": "netbird",
       "ClientID": "netbird",
-      "TokenEndpoint": "https://id.__SENTINEL_DOMAIN__/application/o/token/",
-      "DeviceAuthEndpoint": "https://id.__SENTINEL_DOMAIN__/application/o/device/",
+      "TokenEndpoint": "__IDENTITY_ISSUER_BASE__/application/o/token/",
+      "DeviceAuthEndpoint": "__IDENTITY_ISSUER_BASE__/application/o/device/",
       "Scope": "openid profile email offline_access"
     }
   },
@@ -23,8 +23,8 @@
     "ProviderConfig": {
       "Audience": "netbird",
       "ClientID": "netbird",
-      "AuthorizationEndpoint": "https://id.__SENTINEL_DOMAIN__/application/o/authorize/",
-      "TokenEndpoint": "https://id.__SENTINEL_DOMAIN__/application/o/token/",
+      "AuthorizationEndpoint": "__IDENTITY_ISSUER_BASE__/application/o/authorize/",
+      "TokenEndpoint": "__IDENTITY_ISSUER_BASE__/application/o/token/",
       "Scope": "openid profile email offline_access",
       "RedirectURLs": ["http://localhost:53000"]
     }
