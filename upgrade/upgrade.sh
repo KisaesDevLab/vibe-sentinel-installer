@@ -349,8 +349,8 @@ wait_healthy "Wildcard certificate" 300 \
 
 # Schema: nothing migrates on API boot. Role, migrations (as the owner, in a
 # one-off container) and the idempotent seed run here, before the API starts.
-prepare_database
 ensure_app_data_dirs
+prepare_database
 
 up sentinel-api sentinel-worker sentinel-web
 wait_healthy "Sentinel API" 420 \

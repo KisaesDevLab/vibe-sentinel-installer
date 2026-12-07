@@ -237,13 +237,15 @@ wait_healthy "Wildcard certificate (*.${DOMAIN} via ACME DNS-01)" 600 \
 # Nothing migrates on API boot: the schema is applied here, as the database
 # owner, in a one-off container, before the API (which connects as the
 # non-superuser sentinel_app) starts.
-prepare_database
+# Host directories the sentinel-api container mounts are created first, so
+# the one-off migration container does not make Docker create them root-owned.
 ensure_app_data_dirs
 # /var/log/vibe is the vibe-auth-json-v1 transport: sentinel-api appends one
 # JSON line per sign-in event to sentinel-auth.log and the Wazuh agent and
 # CrowdSec on the host read /var/log/vibe/*-auth.log. 0750 root:adm so the
 # host readers in `adm` can read it and nothing else can.
 install -d -m 0750 -o root -g adm /var/log/vibe 2>/dev/null || install -d -m 0750 /var/log/vibe
+prepare_database
 up sentinel-api sentinel-worker sentinel-web
 # sentinel-api publishes no host port; its container healthcheck probes
 # http://127.0.0.1:4600/api/healthz from inside.
