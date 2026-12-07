@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "sentinel_version": "0.1.0",
+  "sentinel_version": "0.2.0",
   "note": "Every third-party image the appliance runs, with the tag it is built and tested against. The digest fields are PLACEHOLDERS: Phase 0 (the 60-day Kisaes dogfood baseline) pins every one of them to a real sha256 after the image has run in production for the baseline period. lib/secrets.sh prefers the digest and falls back to the tag while the placeholder 'sha256:TODO-pin-during-phase0' is present, so the appliance is installable today and immutable once Phase 0 lands. Every install and upgrade prints a prominent warning listing each unpinned image the selected modules run (and which tags float); REQUIRE_PINNED_IMAGES=1 makes both refuse instead. Until then, an upstream retag can change what runs on a firm's host without anyone noticing, which is exactly the drift SENT-V-SENT-001 exists to catch.",
   "digest_placeholder": "sha256:TODO-pin-during-phase0",
   "harness_gating": {
@@ -234,18 +234,18 @@
       "note": "Built-in backup job, compose profile 'no-vault'. Only enabled for firms that do not run Vibe Vault, so Sentinel is never unbacked (§2.4)."
     },
     "sentinel-api": {
-      "repo": "ghcr.io/kisaesdevlab/sentinel-api",
-      "tag": "0.1.0",
+      "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-api",
+      "tag": "0.2.0",
       "digest": "sha256:TODO-pin-during-phase0",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
       "first_party": true,
-      "note": "Kisaes-built. Multi-arch amd64/arm64. Runs Drizzle migrations on boot."
+      "note": "Kisaes-built by the Vibe-Sentinel CI on a v* tag (ghcr.io/<owner>/vibe-sentinel-<service>). Multi-arch amd64/arm64. Does NOT migrate on boot: install.sh and upgrade.sh run migrate-cli.ts and seed-cli.ts from this image as the database owner before the API starts (lib/database.sh). Also the source of the Wazuh rule pack and the custom-sentinel integration that lib/wazuh.sh copies into the manager."
     },
     "sentinel-web": {
-      "repo": "ghcr.io/kisaesdevlab/sentinel-web",
-      "tag": "0.1.0",
+      "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-web",
+      "tag": "0.2.0",
       "digest": "sha256:TODO-pin-during-phase0",
       "harness_gated": false,
       "harness_passed": true,
@@ -254,8 +254,8 @@
       "note": "Kisaes-built. Multi-arch amd64/arm64."
     },
     "sentinel-worker": {
-      "repo": "ghcr.io/kisaesdevlab/sentinel-worker",
-      "tag": "0.1.0",
+      "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-worker",
+      "tag": "0.2.0",
       "digest": "sha256:TODO-pin-during-phase0",
       "harness_gated": false,
       "harness_passed": true,
