@@ -186,7 +186,10 @@ write_env_file() {
   # secret_value runs inside $(...) below, where its die cannot stop the
   # writer - so every secret the file needs is checked here first.
   local s
-  for s in pg_password app_db_password wazuh_api_password wazuh_enrollment_pw            wazuh_indexer_password session_secret ingest_token sentinel_data_key            restic_password vibe_print_secret            greenbone_db_password greenbone_admin_password; do
+  for s in pg_password app_db_password wazuh_api_password wazuh_enrollment_pw \
+           wazuh_indexer_password session_secret ingest_token sentinel_data_key \
+           restic_password vibe_print_secret \
+           greenbone_db_password greenbone_admin_password; do
     secret_value "$s" >/dev/null
   done
 

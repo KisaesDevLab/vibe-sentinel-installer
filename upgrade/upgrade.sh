@@ -41,6 +41,8 @@ INSTALLER_ROOT="${INSTALLER_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=../lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=../lib/database.sh
+. "$INSTALLER_ROOT/lib/database.sh"
 
 DEPLOYED_MANIFEST="$SENTINEL_ETC/versions/manifest.json"
 UPGRADE_LOG_DIR="${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/upgrades"
@@ -234,14 +236,23 @@ take_restic_snapshot() {
   log "Taking a pre-upgrade restic snapshot with the built-in backup job."
   local workdir db
   workdir="$(mktemp -d)"
+  chmod 700 "$workdir"
+  # Both databases always exist (db-init creates vaultwarden on every install),
+  # so a failed dump is a failed snapshot, not a skipped module. Fail here,
+  # while the stack is still running untouched.
   for db in sentinel vaultwarden; do
-    compose_cmd exec -T sentinel-db pg_dump -U "$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" | cut -d= -f2)" \
-      -Fc -d "$db" >"$workdir/$db.dump" 2>/dev/null \
-      || log_warn "pg_dump $db failed (the database may not exist for the selected modules)"
+    if ! compose_cmd exec -T sentinel-db pg_dump -U "$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" | cut -d= -f2)" \
+         -Fc -d "$db" >"$workdir/$db.dump" || [ ! -s "$workdir/$db.dump" ]; then
+      log_err "pg_dump $db failed — no restore point for that database."
+      rm -rf "$workdir"
+      return 1
+    fi
   done
-  compose_cmd --profile no-vault run --rm --no-deps \
+  # --entrypoint: the service's own entrypoint is the endless backup loop,
+  # which would ignore the command below and never return.
+  compose_cmd --profile no-vault run --rm --no-deps -T --entrypoint /bin/sh \
     -v "$workdir:/preupgrade:ro" sentinel-backup \
-    sh -c 'restic snapshots >/dev/null 2>&1 || restic init; restic backup --tag sentinel-preupgrade /preupgrade /data/sentinel' \
+    -c 'set -e; restic snapshots >/dev/null 2>&1 || restic init; restic backup --tag sentinel-preupgrade --exclude /data/sentinel/restic-repo --exclude /data/sentinel/exports /preupgrade /data/sentinel' \
     || { rm -rf "$workdir"; return 1; }
   rm -rf "$workdir"
   SNAPSHOT_METHOD="restic-builtin"
@@ -263,6 +274,12 @@ else
   fi
   log_ok "Pre-upgrade snapshot taken via $SNAPSHOT_METHOD${SNAPSHOT_ID:+ (id $SNAPSHOT_ID)}"
 fi
+
+# Generate any secret this version needs that the host does not have yet
+# (SESSION_SECRET, INGEST_TOKEN, SENTINEL_DATA_KEY, the sentinel_app password,
+# ...). Existing secrets are never rotated. Done BEFORE the stack stops, so a
+# failure here leaves the old version running.
+write_docker_secrets
 
 # ---------------------------------------------------------------------------
 # 4. Stop the stack — migrations run against a stopped stack
@@ -317,15 +334,27 @@ wait_healthy "Wildcard certificate" 300 \
   "The certs sidecar did not publish a wildcard certificate; logs: docker compose logs sentinel-certs" \
   check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
 
+# Schema: nothing migrates on API boot. Role, migrations (as the owner, in a
+# one-off container) and the idempotent seed run here, before the API starts.
+prepare_database
+ensure_app_data_dirs
+
 up sentinel-api sentinel-worker sentinel-web
 wait_healthy "Sentinel API" 420 \
-  "sentinel-api failed its /healthz after the upgrade — its Drizzle migrations run on boot; logs: docker compose logs sentinel-api" \
-  check_http_ok "http://127.0.0.1:8081/healthz"
+  "sentinel-api failed its /api/healthz after the upgrade; logs: docker compose logs sentinel-api" \
+  check_container_healthy sentinel-api
+wait_healthy "Sentinel web (nginx)" 120 \
+  "sentinel-web did not answer on :80 — docker compose logs sentinel-web" \
+  check_container_healthy sentinel-web
+up cloudflared
+wait_healthy "Cloudflare Tunnel connector" 60 \
+  "cloudflared is not running — docker compose logs cloudflared" \
+  check_container_healthy cloudflared
 
 up wazuh-indexer
 wait_healthy "Wazuh indexer" 600 \
   "OpenSearch did not go green; logs: docker compose logs wazuh-indexer" \
-  check_http_ok "https://127.0.0.1:9200/_cluster/health" insecure
+  check_container_healthy wazuh-indexer
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
   "The Wazuh manager did not become healthy — docker compose logs wazuh-manager" \
@@ -369,10 +398,12 @@ if module_selected pulse; then
     check_container_healthy uptime-kuma
 fi
 if module_selected print; then
-  up vibe-print vibe-print-release vibe-print-scanner-inbox
+  # One service: the vibe-printer gateway. (Held/PIN release was withdrawn,
+  # plan v1.7 §11 R26; the scanner inbox does not exist in the product.)
+  up vibe-printer
   wait_healthy "Vibe Print gateway" 300 \
-    "The Vibe Print gateway failed to start — docker compose logs vibe-print" \
-    check_container_healthy vibe-print
+    "The Vibe Print gateway failed to start — docker compose logs vibe-printer" \
+    check_container_healthy vibe-printer
 fi
 if module_selected scan; then
   up gb-pg gb-redis gb-mqtt gvmd ospd-openvas gsa

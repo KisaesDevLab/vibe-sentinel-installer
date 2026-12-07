@@ -47,6 +47,8 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=lib/database.sh
+. "$INSTALLER_ROOT/lib/database.sh"
 # shellcheck source=lib/cloudflare.sh
 . "$INSTALLER_ROOT/lib/cloudflare.sh"
 # shellcheck source=wizard/wizard.sh
@@ -168,13 +170,11 @@ run_preflight identity.sh   preflight_identity   || PREFLIGHT_B_FAILED=1
       "Fix the token scopes / SMTP / DNS / Vibe Auth issue named above and re-run. Your wizard answers are saved in $SENTINEL_CONFIG."
 
 # ---------------------------------------------------------------------------
-# Generate: secrets, .env (600), staged modules, merged compose
+# Secrets first: the Cloudflare steps below read the API token from them, and
+# the tunnel token they fetch must exist before .env is rendered (merge_compose
+# inlines every ${VAR}, including cloudflared's TUNNEL_TOKEN).
 # ---------------------------------------------------------------------------
 write_docker_secrets
-write_env_file
-stage_modules
-validate_env_schema
-merge_compose
 
 # ---------------------------------------------------------------------------
 # Cloudflare provisioning: tunnel, ingress (http2Origin for NetBird gRPC),
@@ -195,6 +195,14 @@ EMAIL_DOMAIN="${DOMAIN}"
 cf_protect_dashboard "Sentinel Dashboard"  "sentinel.$DOMAIN" "$EMAIL_DOMAIN"
 cf_protect_dashboard "Wazuh Dashboard"     "wazuh.$DOMAIN"    "$EMAIL_DOMAIN"
 cf_protect_dashboard "NetBird Admin"       "nb-admin.$DOMAIN" "$EMAIL_DOMAIN"
+
+# ---------------------------------------------------------------------------
+# Render: .env (600), staged modules, merged compose
+# ---------------------------------------------------------------------------
+write_env_file
+stage_modules
+validate_env_schema
+merge_compose
 
 # ---------------------------------------------------------------------------
 # First-boot ordering (§2.6) — every step gated on health, halt on failure:
@@ -221,16 +229,34 @@ wait_healthy "Wildcard certificate (*.${DOMAIN} via ACME DNS-01)" 600 \
   "The lego sidecar could not obtain the wildcard certificate. Check the Cloudflare token's Zone DNS:Edit scope and outbound 443 to Let's Encrypt; logs: docker compose logs sentinel-certs" \
   check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
 
-# 3. Sentinel API / web / worker
+# 3. Database role + migrations + seed, then Sentinel API / web / worker.
+# Nothing migrates on API boot: the schema is applied here, as the database
+# owner, in a one-off container, before the API (which connects as the
+# non-superuser sentinel_app) starts.
+prepare_database
+ensure_app_data_dirs
 # /var/log/vibe is the vibe-auth-json-v1 transport: sentinel-api appends one
 # JSON line per sign-in event to sentinel-auth.log and the Wazuh agent and
 # CrowdSec on the host read /var/log/vibe/*-auth.log. 0750 root:adm so the
 # host readers in `adm` can read it and nothing else can.
 install -d -m 0750 -o root -g adm /var/log/vibe 2>/dev/null || install -d -m 0750 /var/log/vibe
 up sentinel-api sentinel-worker sentinel-web
+# sentinel-api publishes no host port; its container healthcheck probes
+# http://127.0.0.1:4600/api/healthz from inside.
 wait_healthy "Sentinel API" 300 \
-  "sentinel-api failed its /healthz. Check DB migration logs: docker compose logs sentinel-api" \
-  check_http_ok "http://127.0.0.1:8081/healthz"
+  "sentinel-api failed its /api/healthz. In production it refuses to start without SESSION_SECRET, INGEST_TOKEN and SENTINEL_DATA_KEY; logs: docker compose logs sentinel-api" \
+  check_container_healthy sentinel-api
+wait_healthy "Sentinel web (nginx)" 120 \
+  "sentinel-web did not answer on :80 — docker compose logs sentinel-web" \
+  check_container_healthy sentinel-web
+
+# 3b. Cloudflare Tunnel connector: publishes sentinel.<domain> and the other
+# §2.6 tunnel hostnames. The image is distroless with no healthcheck, so the
+# gate is "running" — a bad token makes it exit and restart-loop.
+up cloudflared
+wait_healthy "Cloudflare Tunnel connector" 60 \
+  "cloudflared is not running. Usually the tunnel token is wrong or was revoked; logs: docker compose logs cloudflared" \
+  check_container_healthy cloudflared
 
 # 3a. Break-glass Owner (plan §2.3). This is the only credential that does not
 # depend on Vibe Auth, which is the whole point of it — so it is displayed once,
@@ -245,12 +271,12 @@ provision_break_glass() {
   local qi_email
   qi_email="$(config_get '.firm.qi_email')"
   [ -n "$qi_email" ] || die "No QI email on the firm record — re-run the wizard before provisioning break-glass."
-  compose_cmd exec -T sentinel-api node --experimental-strip-types \
+  compose_cmd exec -T sentinel-api node_modules/.bin/tsx \
     apps/api/src/ops/provision-break-glass.ts --email "$qi_email"
 }
 if provision_break_glass; then
   # Pause so the credential is not scrolled off by the remaining install output.
-  if [ "${UNATTENDED:-false}" != "true" ] && [ -t 0 ]; then
+  if [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
     printf '\nWrite the credential above down now — it cannot be shown again.\nPress Enter to continue the install: '
     read -r _
   else
@@ -262,9 +288,11 @@ fi
 
 # 4-6. Wazuh: indexer → manager → dashboard
 up wazuh-indexer
+# Container health, not a host curl: the indexer answers a request without
+# credentials with 401, so a credential-less probe could never pass.
 wait_healthy "Wazuh indexer (OpenSearch)" 600 \
   "OpenSearch did not go green. Verify vm.max_map_count=262144 (preflight set it) and free RAM; logs: docker compose logs wazuh-indexer" \
-  check_http_ok "https://127.0.0.1:9200/_cluster/health" insecure
+  check_container_healthy wazuh-indexer
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
   "The Wazuh manager did not become healthy — check docker compose logs wazuh-manager" \
