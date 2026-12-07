@@ -169,6 +169,10 @@ run_preflight identity.sh   preflight_identity   || PREFLIGHT_B_FAILED=1
   die "Preflight failed on the firm-supplied inputs — see the FAIL lines above." \
       "Fix the token scopes / SMTP / DNS / Vibe Auth issue named above and re-run. Your wizard answers are saved in $SENTINEL_CONFIG."
 
+# Image pins: loud warning for every unpinned image; REQUIRE_PINNED_IMAGES=1
+# refuses here, before anything is generated or provisioned.
+check_image_pins
+
 # ---------------------------------------------------------------------------
 # Secrets first: the Cloudflare steps below read the API token from them, and
 # the tunnel token they fetch must exist before .env is rendered (merge_compose

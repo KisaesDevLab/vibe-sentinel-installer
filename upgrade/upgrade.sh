@@ -168,12 +168,21 @@ for key in $CHANGED_IMAGES; do
   gated="$(jq -r --arg k "$key" '.images[$k].harness_gated // false' "$MANIFEST_FILE")"
   [ "$gated" = "true" ] || continue
   passed="$(jq -r --arg k "$key" '.images[$k].harness_passed // false' "$MANIFEST_FILE")"
+  tag="$(jq -r --arg k "$key" '.images[$k].tag // "?"' "$MANIFEST_FILE")"
+  digest="$(jq -r --arg k "$key" '.images[$k].digest // ""' "$MANIFEST_FILE")"
+  passed_digest="$(jq -r --arg k "$key" '.images[$k].harness_passed_digest // ""' "$MANIFEST_FILE")"
   if [ "$passed" != "true" ]; then
-    tag="$(jq -r --arg k "$key" '.images[$k].tag // "?"' "$MANIFEST_FILE")"
     log_err "GATE: $key → $tag has not passed the harness (harness_passed: false)"
     GATE_BLOCKED="$GATE_BLOCKED $key"
+  elif [ -n "$digest" ] && [ "${digest#sha256:TODO}" = "$digest" ] \
+       && [ -n "$passed_digest" ] && [ "$passed_digest" != "$digest" ]; then
+    # The harness ran against a different build than the one pinned now.
+    log_err "GATE: $key → $digest is pinned, but the harness passed $passed_digest"
+    GATE_BLOCKED="$GATE_BLOCKED $key"
+  elif [ -z "$digest" ] || [ "${digest#sha256:TODO}" != "$digest" ]; then
+    log_warn "GATE: $key → $tag passed the harness, but the target is NOT digest-pinned — what runs is whatever upstream tags $tag at pull time, not necessarily the build the harness saw."
   else
-    log_ok "GATE: $key has passed the harness for the target version"
+    log_ok "GATE: $key has passed the harness for the target version ($digest)"
   fi
 done
 
@@ -201,6 +210,10 @@ for m in $SELECTED_MODULES; do
   done
 done
 [ -n "$MIGRATION_STEPS" ] || log "  (no module migration steps for this upgrade)"
+
+# Image pins: warning, or a refusal under REQUIRE_PINNED_IMAGES=1 — before
+# the snapshot, so a refusal changes nothing.
+check_image_pins
 
 if [ "$DRY_RUN" -eq 1 ]; then
   hr 2>/dev/null || true

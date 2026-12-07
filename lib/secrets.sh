@@ -24,6 +24,51 @@ resolve_image() { # manifest-key -> echoes full image ref
   fi
 }
 
+# A tag that names a moving target rather than one build: latest/stable/edge,
+# or a bare major (with or without a variant suffix) such as 2, 16-alpine.
+image_tag_floats() { # tag
+  case "$1" in
+    latest|stable|edge|main|nightly) return 0 ;;
+  esac
+  printf '%s' "$1" | grep -Eq '^v?[0-9]+(-[A-Za-z0-9]+)?$'
+}
+
+# Loud report of every image the selected modules run that is not pinned by
+# digest (plan §2.2: every third-party image pinned by digest). The digests
+# are deliberately Phase 0 placeholders (QUESTIONS Q-S2) - this does not
+# invent them, it makes sure nobody mistakes "installable" for "pinned".
+# REQUIRE_PINNED_IMAGES=1 turns the warning into a refusal (fail closed).
+check_image_pins() {
+  local key repo tag digest used m hit unpinned="" floating="" n=0
+  for key in $(jq -r '.images | keys[]' "$MANIFEST_FILE"); do
+    used="$(jq -r --arg k "$key" '.images[$k].used_by // [] | join(" ")' "$MANIFEST_FILE")"
+    hit=0
+    for m in $used; do module_selected "$m" && hit=1; done
+    [ "$hit" -eq 1 ] || continue
+    repo="$(json_get "$MANIFEST_FILE" ".images[\"$key\"].repo")"
+    tag="$(json_get "$MANIFEST_FILE" ".images[\"$key\"].tag")"
+    digest="$(json_get "$MANIFEST_FILE" ".images[\"$key\"].digest")"
+    if [ -z "$digest" ] || [ "${digest#sha256:TODO}" != "$digest" ]; then
+      unpinned="$unpinned
+    $repo:$tag"
+      n=$((n + 1))
+      image_tag_floats "$tag" && floating="$floating $repo:$tag"
+    fi
+  done
+  [ "$n" -gt 0 ] || { log_ok "Every image for the selected modules is pinned by digest."; return 0; }
+  log_warn "================================================================"
+  log_warn "$n image(s) are NOT pinned by digest and will run by tag:$unpinned"
+  [ -z "$floating" ] || log_warn "Of these, these tags FLOAT (a new upstream build lands on the next pull):$floating"
+  log_warn "An upstream retag can change what runs on this host without anyone noticing."
+  log_warn "Digests are pinned at the end of Phase 0 (versions/manifest.json, QUESTIONS Q-S2)."
+  log_warn "Set REQUIRE_PINNED_IMAGES=1 to refuse to install or upgrade until they are."
+  log_warn "================================================================"
+  if [ "${REQUIRE_PINNED_IMAGES:-0}" = "1" ]; then
+    die "REQUIRE_PINNED_IMAGES=1 and $n image(s) are not pinned by digest." \
+      "Pin each listed image's digest in versions/manifest.json (cut a tagged release), or unset REQUIRE_PINNED_IMAGES to accept running by tag."
+  fi
+}
+
 # Emit IMG_<KEY>=ref lines for every image in the manifest (keys upper-cased,
 # hyphens → underscores) so module compose files can use ${IMG_...} everywhere.
 emit_image_env() {

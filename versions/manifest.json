@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "sentinel_version": "0.1.0",
-  "note": "Every third-party image the appliance runs, with the tag it is built and tested against. The digest fields are PLACEHOLDERS: Phase 0 (the 60-day Kisaes dogfood baseline) pins every one of them to a real sha256 after the image has run in production for the baseline period. lib/secrets.sh prefers the digest and falls back to the tag while the placeholder 'sha256:TODO-pin-during-phase0' is present, so the appliance is installable today and immutable once Phase 0 lands. Until then, an upstream retag can change what runs on a firm's host without anyone noticing, which is exactly the drift SENT-V-SENT-001 exists to catch.",
+  "note": "Every third-party image the appliance runs, with the tag it is built and tested against. The digest fields are PLACEHOLDERS: Phase 0 (the 60-day Kisaes dogfood baseline) pins every one of them to a real sha256 after the image has run in production for the baseline period. lib/secrets.sh prefers the digest and falls back to the tag while the placeholder 'sha256:TODO-pin-during-phase0' is present, so the appliance is installable today and immutable once Phase 0 lands. Every install and upgrade prints a prominent warning listing each unpinned image the selected modules run (and which tags float); REQUIRE_PINNED_IMAGES=1 makes both refuse instead. Until then, an upstream retag can change what runs on a firm's host without anyone noticing, which is exactly the drift SENT-V-SENT-001 exists to catch.",
   "digest_placeholder": "sha256:TODO-pin-during-phase0",
   "harness_gating": {
-    "note": "harness_passed records whether the detection/integration harness has been run against THIS tag. upgrade/upgrade.sh REFUSES to move any image with harness_gated:true unless harness_passed is true for the target version. These four families are gated because a silent break in them does not look like an outage: Uptime Kuma's socket.io API is unversioned and changes between releases (Phase 0 note (c)); Vaultwarden migrates its schema on first boot with no supported downgrade and holds the firm's entire credential set; NetBird carries every agent's only path home; Wazuh IS the detection engine, so a broken decoder set reads as 'quiet' rather than 'down'. (Authentik is released and gated by Vibe Auth - Decision 27; Sentinel ships no image of it.)",
+    "note": "harness_passed records whether the detection/integration harness has been run against THIS tag. upgrade/upgrade.sh REFUSES to move any image with harness_gated:true unless harness_passed is true for the target version. When the target image is digest-pinned, an optional harness_passed_digest records the digest the harness actually ran against; if present and different from digest, the gate refuses (a harness pass is for one build, not a tag). These four families are gated because a silent break in them does not look like an outage: Uptime Kuma's socket.io API is unversioned and changes between releases (Phase 0 note (c)); Vaultwarden migrates its schema on first boot with no supported downgrade and holds the firm's entire credential set; NetBird carries every agent's only path home; Wazuh IS the detection engine, so a broken decoder set reads as 'quiet' rather than 'down'. (Authentik is released and gated by Vibe Auth - Decision 27; Sentinel ships no image of it.)",
     "gated_families": ["uptime-kuma", "vaultwarden", "netbird", "wazuh"]
   },
   "images": {
@@ -190,7 +190,7 @@
     },
     "greenbone-mqtt": {
       "repo": "eclipse-mosquitto",
-      "tag": "2",
+      "tag": "2.0.20",
       "digest": "sha256:TODO-pin-during-phase0",
       "harness_gated": false,
       "harness_passed": false,
