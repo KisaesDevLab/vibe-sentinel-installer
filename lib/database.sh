@@ -32,6 +32,23 @@ ensure_app_data_dirs() {
   # findings (e.g. the Falco privileged fallback), no credentials.
   [ -f "$SENTINEL_RISKS" ] || printf '{"risks":[]}\n' >"$SENTINEL_RISKS"
   chmod 0644 "$SENTINEL_RISKS"
+  ensure_auth_log
+}
+
+# /var/log/vibe is the vibe-auth-json-v1 transport: sentinel-api appends one
+# JSON line per sign-in event to sentinel-auth.log, and the Wazuh agent and
+# CrowdSec on the host read /var/log/vibe/*-auth.log. The directory stays
+# root:adm 0750 (host readers in adm, nothing else). The API runs as uid 10001
+# with adm as a supplementary group (compose group_add HOST_ADM_GID), so it can
+# reach the directory; the file is pre-created owned by 10001 so it can append
+# without the directory being writable by it or by anyone else.
+ensure_auth_log() {
+  local adm f=/var/log/vibe/sentinel-auth.log
+  adm="$(host_adm_gid)"
+  install -d -m 0750 -o root -g "$adm" /var/log/vibe
+  [ -f "$f" ] || install -m 0640 -o 10001 -g "$adm" /dev/null "$f"
+  chown 10001:"$adm" "$f"
+  chmod 0640 "$f"
 }
 
 _env_value() { grep -m1 "^$1=" "$SENTINEL_ENV_FILE" | cut -d= -f2-; }

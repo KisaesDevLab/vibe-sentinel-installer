@@ -50,6 +50,10 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
 # shellcheck source=lib/database.sh
 . "$INSTALLER_ROOT/lib/database.sh"
+# shellcheck source=lib/wazuh.sh
+. "$INSTALLER_ROOT/lib/wazuh.sh"
+# shellcheck source=lib/ntfy.sh
+. "$INSTALLER_ROOT/lib/ntfy.sh"
 # shellcheck source=lib/cloudflare.sh
 . "$INSTALLER_ROOT/lib/cloudflare.sh"
 # shellcheck source=wizard/wizard.sh
@@ -209,6 +213,23 @@ stage_modules
 validate_env_schema
 merge_compose
 
+# Wazuh: internal CA + certs, indexer users, dashboard config, and the
+# Sentinel rule pack + custom-sentinel integration copied out of the pinned
+# sentinel-api image (lib/wazuh.sh). Before anything that mounts them starts.
+prepare_wazuh
+
+# ntfy runs deny-all: sentinel-worker publishes as a write-only user with an
+# access token. A newly issued token has to reach the worker's environment,
+# which merge_compose inlines, so re-render when it changes.
+ntfy_rc=0
+provision_ntfy_publisher || ntfy_rc=$?
+if [ "$ntfy_rc" -eq 10 ]; then
+  write_env_file
+  merge_compose
+elif [ "$ntfy_rc" -ne 0 ]; then
+  die "ntfy publisher provisioning failed."
+fi
+
 # ---------------------------------------------------------------------------
 # First-boot ordering (§2.6) — every step gated on health, halt on failure:
 # Postgres/Redis → certs wildcard → Sentinel API/web → Wazuh indexer →
@@ -241,11 +262,6 @@ wait_healthy "Wildcard certificate (*.${DOMAIN} via ACME DNS-01)" 600 \
 # Host directories the sentinel-api container mounts are created first, so
 # the one-off migration container does not make Docker create them root-owned.
 ensure_app_data_dirs
-# /var/log/vibe is the vibe-auth-json-v1 transport: sentinel-api appends one
-# JSON line per sign-in event to sentinel-auth.log and the Wazuh agent and
-# CrowdSec on the host read /var/log/vibe/*-auth.log. 0750 root:adm so the
-# host readers in `adm` can read it and nothing else can.
-install -d -m 0750 -o root -g adm /var/log/vibe 2>/dev/null || install -d -m 0750 /var/log/vibe
 prepare_database
 up sentinel-api sentinel-worker sentinel-web
 # sentinel-api publishes no host port; its container healthcheck probes
@@ -300,6 +316,7 @@ up wazuh-indexer
 wait_healthy "Wazuh indexer (OpenSearch)" 600 \
   "OpenSearch did not go green. Verify vm.max_map_count=262144 (preflight set it) and free RAM; logs: docker compose logs wazuh-indexer" \
   check_container_healthy wazuh-indexer
+wazuh_apply_security
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
   "The Wazuh manager did not become healthy — check docker compose logs wazuh-manager" \

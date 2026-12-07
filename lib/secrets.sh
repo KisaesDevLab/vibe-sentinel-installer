@@ -106,6 +106,43 @@ secret_value() {
   cat "$SECRETS_DIR/$1"
 }
 
+# ---------------------------------------------------------------------------
+# Wazuh API password policy: 8-64 characters with an upper-case letter, a
+# lower-case letter, a digit and a symbol. create_user.py rejects anything
+# else and the manager container then terminates. '.' and '-' are the only
+# symbols used: both are in Wazuh's accepted set and neither needs quoting in
+# .env, YAML or a shell.
+# ---------------------------------------------------------------------------
+gen_wazuh_api_password() {
+  local body
+  body="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 28)"
+  printf 'Wz%s.7-k' "$body"
+}
+
+wazuh_password_compliant() { # password
+  local p="$1" n=${#1}
+  [ "$n" -ge 8 ] && [ "$n" -le 64 ] || return 1
+  case "$p" in *[A-Z]*) ;; *) return 1 ;; esac
+  case "$p" in *[a-z]*) ;; *) return 1 ;; esac
+  case "$p" in *[0-9]*) ;; *) return 1 ;; esac
+  case "$p" in *[!A-Za-z0-9]*) ;; *) return 1 ;; esac
+  # Characters that break .env/YAML or the entrypoint's heredoc.
+  case "$p" in *[\'\"\$\`\\\ ]*) return 1 ;; esac
+  return 0
+}
+
+# Earlier installers generated `openssl rand -base64 18`, which often has no
+# symbol (and sometimes no digit) and can contain '/' or '+'. Such a password
+# was never accepted by the manager, so nothing depends on it: replace it.
+ensure_wazuh_api_password() {
+  local f="$SECRETS_DIR/wazuh_api_password"
+  mkdir -p "$SECRETS_DIR"; chmod 700 "$SECRETS_DIR"
+  if [ -s "$f" ] && wazuh_password_compliant "$(cat "$f")"; then return 0; fi
+  [ -s "$f" ] && log_warn "The stored Wazuh API password does not meet Wazuh's policy; generating a compliant one."
+  ( umask 077; gen_wazuh_api_password >"$f" )
+  chmod 600 "$f"
+}
+
 # 32 random bytes, base64 - the exact shape the API's AES-256-GCM field
 # encryption demands of SENTINEL_DATA_KEY.
 gen_data_key() { openssl rand -base64 32 | tr -d '\n'; }
@@ -113,7 +150,10 @@ gen_data_key() { openssl rand -base64 32 | tr -d '\n'; }
 
 generate_core_secrets() {
   ensure_secret_file pg_password             openssl rand -hex 24 >/dev/null
-  ensure_secret_file wazuh_api_password      openssl rand -base64 18 >/dev/null
+  # Wazuh's API password policy needs upper, lower, digit and symbol;
+  # ensure_wazuh_api_password (above) generates one and replaces an
+  # older non-compliant value, which the manager never accepted.
+  ensure_wazuh_api_password
   ensure_secret_file wazuh_enrollment_pw     openssl rand -hex 16 >/dev/null
   ensure_secret_file restic_password         openssl rand -hex 24 >/dev/null
   # Sentinel API (production refuses to start without all three; see
@@ -139,6 +179,9 @@ generate_core_secrets() {
   # Wazuh indexer (OpenSearch) admin password, separate from the Wazuh API
   # password it used to share.
   ensure_secret_file wazuh_indexer_password  openssl rand -hex 24 >/dev/null
+  # The Wazuh dashboard's own indexer user (kibanaserver). Without it the
+  # rendered internal_users.yml would need the image's published default.
+  ensure_secret_file wazuh_dashboard_password openssl rand -hex 24 >/dev/null
   # Vibe Print's ONLY credential: one shared bearer secret gating /admin and
   # every /v1 call. There is no user model behind it and the gateway refuses
   # to boot when it is empty. Generated once and reused on every re-run -
@@ -212,6 +255,13 @@ smtp_url() { # host port user (password read from the smtp_password secret)
   printf '%s://%s%s:%s' "$scheme" "$auth" "$host" "$port"
 }
 
+# gid of the host's `adm` group (4 on Debian/Ubuntu), which owns /var/log/vibe.
+host_adm_gid() {
+  local g
+  g="$(getent group adm 2>/dev/null | cut -d: -f3)"
+  printf '%s' "${g:-4}"
+}
+
 write_env_file() {
   mkdir -p "$SENTINEL_ETC"
   local domain mesh_bind smtp_host smtp_port smtp_user smtp_from vw_mode vw_domain vibe_auth_url old_umask
@@ -232,7 +282,7 @@ write_env_file() {
   # writer - so every secret the file needs is checked here first.
   local s
   for s in pg_password app_db_password wazuh_api_password wazuh_enrollment_pw \
-           wazuh_indexer_password session_secret ingest_token sentinel_data_key \
+           wazuh_indexer_password wazuh_dashboard_password            session_secret ingest_token sentinel_data_key \
            restic_password vibe_print_secret \
            greenbone_db_password greenbone_admin_password; do
     secret_value "$s" >/dev/null
@@ -289,12 +339,18 @@ write_env_file() {
     echo "WAZUH_API_PASSWORD=$(secret_value wazuh_api_password)"
     echo "WAZUH_ENROLLMENT_PASSWORD=$(secret_value wazuh_enrollment_pw)"
     echo "INDEXER_PASSWORD=$(secret_value wazuh_indexer_password)"
+    echo "DASHBOARD_PASSWORD=$(secret_value wazuh_dashboard_password)"
     echo ""
     echo "# --- Sentinel app (the API refuses to start in production without these) ---"
     echo "SESSION_SECRET=$(secret_value session_secret)"
     echo "INGEST_TOKEN=$(secret_value ingest_token)"
     echo "SENTINEL_DATA_KEY=$(secret_value sentinel_data_key)"
     echo "SENTINEL_AI_MODE=$(config_get '.modules.ai.mode' 'local')"
+    echo "# The host's adm group: sentinel-api joins it to write /var/log/vibe/sentinel-auth.log."
+    echo "HOST_ADM_GID=$(host_adm_gid)"
+    echo ""
+    echo "# --- ntfy (publish-only token for sentinel-worker; empty until install.sh provisions it) ---"
+    echo "NTFY_TOKEN=$(cat "$SECRETS_DIR/ntfy_token" 2>/dev/null || true)"
     echo ""
     echo "# --- Cloudflare Tunnel connector (empty until install.sh provisions the tunnel) ---"
     echo "TUNNEL_TOKEN=$(cat "$SECRETS_DIR/tunnel_token" 2>/dev/null || true)"

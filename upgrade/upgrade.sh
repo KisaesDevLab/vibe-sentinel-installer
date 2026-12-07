@@ -43,6 +43,10 @@ INSTALLER_ROOT="${INSTALLER_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
 # shellcheck source=../lib/database.sh
 . "$INSTALLER_ROOT/lib/database.sh"
+# shellcheck source=../lib/wazuh.sh
+. "$INSTALLER_ROOT/lib/wazuh.sh"
+# shellcheck source=../lib/ntfy.sh
+. "$INSTALLER_ROOT/lib/ntfy.sh"
 
 DEPLOYED_MANIFEST="$SENTINEL_ETC/versions/manifest.json"
 UPGRADE_LOG_DIR="${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/upgrades"
@@ -328,6 +332,23 @@ stage_modules
 validate_env_schema
 merge_compose
 
+# Wazuh: internal CA + certs, indexer users, dashboard config, and the
+# Sentinel rule pack + custom-sentinel integration copied out of the pinned
+# sentinel-api image (lib/wazuh.sh). Before anything that mounts them starts.
+prepare_wazuh
+
+# ntfy runs deny-all: sentinel-worker publishes as a write-only user with an
+# access token. A newly issued token has to reach the worker's environment,
+# which merge_compose inlines, so re-render when it changes.
+ntfy_rc=0
+provision_ntfy_publisher || ntfy_rc=$?
+if [ "$ntfy_rc" -eq 10 ]; then
+  write_env_file
+  merge_compose
+elif [ "$ntfy_rc" -ne 0 ]; then
+  die "ntfy publisher provisioning failed."
+fi
+
 log "Pulling target images."
 compose_cmd pull --quiet || log_warn "Some images could not be pulled — startup will fail if any are missing locally."
 
@@ -368,6 +389,7 @@ up wazuh-indexer
 wait_healthy "Wazuh indexer" 600 \
   "OpenSearch did not go green; logs: docker compose logs wazuh-indexer" \
   check_container_healthy wazuh-indexer
+wazuh_apply_security
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
   "The Wazuh manager did not become healthy — docker compose logs wazuh-manager" \

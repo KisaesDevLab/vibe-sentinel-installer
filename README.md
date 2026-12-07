@@ -176,6 +176,22 @@ straight back up.
 
 ### Notes on the ones with sharp edges
 
+**`core` / Wazuh** — `lib/wazuh.sh` renders everything the single-node Wazuh
+stack needs under `/etc/vibe-sentinel/wazuh` before it starts: an internal CA
+and node/admin/manager/dashboard certificates (openssl, 10 years), the
+indexer's `opensearch.yml` and a bcrypt `internal_users.yml` (only `admin` and
+`kibanaserver`, re-applied with securityadmin on every install/upgrade), the
+dashboard config, and the manager's `ossec.conf`. The Sentinel rule pack and
+the `custom-sentinel` integration are copied out of the pinned `sentinel-api`
+image, so rules and registry always match. Alerts reach Sentinel through
+`wazuh-integratord` → `http://sentinel-api:4600/api/ingest/wazuh`: every
+Sentinel rule, rootcheck (SENT-H-006), and anything at or above
+`.wazuh.alert_level` in config.json (default 10). The internal CA is
+container-to-container transport only (indexer, Filebeat, manager API) and is
+never user-facing; sentinel-api/worker trust it via `NODE_EXTRA_CA_CERTS` and
+verify both the indexer and the manager API. Agent enrollment requires the
+enrollment password the Lite bundles carry.
+
 **`keys`** — Vaultwarden publishes in one of two modes, chosen in the wizard:
 
 - **tunnel** (what most firms should pick): through the Cloudflare Tunnel with
@@ -465,7 +481,8 @@ implemented safeguard.
 ```
 install.sh                 curl|bash entry point; wizard, preflight, first boot
 uninstall.sh               data-export prompt, then per-module teardown
-lib/                       common, cloudflare, compose-merge, health, secrets
+lib/                       common, cloudflare, compose-merge, database, health,
+                           ntfy, secrets, wazuh
 preflight/                 11 checks, two rounds
 wizard/                    firm profile → modules → secrets
 modules/<id>/
