@@ -390,7 +390,8 @@ fi
 # Backup: firms without Vibe Vault get the built-in restic job (§2.4).
 if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'vibe-vault'; then
   log "No Vibe Vault detected on this host — enabling the built-in restic backup job (profile no-vault)."
-  compose_cmd --profile no-vault up -d sentinel-backup
+  install -d -m 0700 "${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/pgdump"
+  compose_cmd --profile no-vault up -d sentinel-pgdump sentinel-backup
 fi
 
 # AI module: config only, no container.

@@ -412,6 +412,13 @@ if module_selected scan; then
     check_container_healthy gsa
 fi
 
+# The built-in backup was stopped with the rest of the stack; bring it back
+# (same Vibe Vault detection install.sh uses).
+if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'vibe-vault'; then
+  install -d -m 0700 "${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/pgdump"
+  compose_cmd --profile no-vault up -d sentinel-pgdump sentinel-backup
+fi
+
 # Config-only module: re-render after every upgrade.
 if module_selected ai; then
   bash "$SENTINEL_ETC/modules/ai/setup.sh"

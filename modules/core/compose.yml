@@ -303,6 +303,24 @@ services:
 
   # --- Built-in restic backup (§2.4) — ONLY for firms without Vibe Vault.
   # --- Enabled by install.sh with:  --profile no-vault
+  # Database dumps: the pinned Postgres image, so pg_dump matches the server
+  # (the restic image has none). Writes ${SENTINEL_DATA_DIR}/pgdump, which
+  # sentinel-backup refuses to back up until that day's dump is complete.
+  sentinel-pgdump:
+    image: ${IMG_POSTGRES}
+    profiles: ["no-vault"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/backup/pgdump-loop.sh"]
+    environment:
+      PGHOST: sentinel-db
+      PGUSER: ${POSTGRES_USER}
+      BACKUP_WINDOW: ${BACKUP_WINDOW}
+    secrets: [pg_password]
+    volumes:
+      - ${SENTINEL_MODULES_DIR}/core/backup:/opt/backup:ro
+      - ${SENTINEL_DATA_DIR}/pgdump:/dumps
+    networks: [sentinel]
+
   sentinel-backup:
     image: ${IMG_RESTIC}
     profiles: ["no-vault"]
@@ -312,9 +330,6 @@ services:
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY}
       RESTIC_PASSWORD_FILE: /run/secrets/restic_password
       BACKUP_WINDOW: ${BACKUP_WINDOW}
-      PGHOST: sentinel-db
-      PGUSER: ${POSTGRES_USER}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
     secrets: [restic_password]
     volumes:
       - ${SENTINEL_MODULES_DIR}/core/backup:/opt/backup:ro

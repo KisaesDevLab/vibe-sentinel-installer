@@ -6,7 +6,7 @@ COMPOSE="${SENTINEL_COMPOSE:-/etc/vibe-sentinel/compose.yml}"
 ENVF="${SENTINEL_ENV_FILE:-/etc/vibe-sentinel/.env}"
 REMOVE_VOLUMES="${REMOVE_VOLUMES:-0}"
 
-svcs="sentinel-backup cloudflared sentinel-web sentinel-worker sentinel-api \
+svcs="sentinel-backup sentinel-pgdump cloudflared sentinel-web sentinel-worker sentinel-api \
       wazuh-dashboard wazuh-manager wazuh-indexer ntfy sentinel-certs \
       sentinel-redis sentinel-db"
 # shellcheck disable=SC2086
