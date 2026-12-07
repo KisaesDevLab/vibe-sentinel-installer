@@ -20,8 +20,19 @@ networks:
 volumes:
   pg-data:
   redis-data:
-  wazuh-manager-config:
-  wazuh-manager-data:
+  # Wazuh manager permanent data, as wazuh-docker lays it out. The image seeds
+  # each one from its defaults only while the volume is empty.
+  wazuh-api-configuration:
+  wazuh-etc:
+  wazuh-logs:
+  wazuh-queue:
+  wazuh-var-multigroups:
+  wazuh-integrations:
+  wazuh-active-response:
+  wazuh-agentless:
+  wazuh-wodles:
+  filebeat-etc:
+  filebeat-var:
   wazuh-indexer-data:
   ntfy-data:
   # Declared here as well as in modules/print/compose.yml so sentinel-backup
@@ -33,8 +44,6 @@ secrets:
     file: /etc/vibe-sentinel/secrets/pg_password
   cf_api_token:
     file: /etc/vibe-sentinel/secrets/cf_api_token
-  tunnel_token:
-    file: /etc/vibe-sentinel/secrets/tunnel_token
   restic_password:
     file: /etc/vibe-sentinel/secrets/restic_password
 
@@ -92,22 +101,73 @@ services:
     networks: [sentinel]
 
   # --- Cloudflare Tunnel connector (publishes the §2.6 tunnel hostnames).
+  # The official image is distroless with cloudflared as its entrypoint, so
+  # there is no shell to read a secret file with. cloudflared reads the token
+  # from TUNNEL_TOKEN, which keeps it out of the process argv (`ps`).
   cloudflared:
     image: ${IMG_CLOUDFLARED}
     restart: unless-stopped
-    command: ["sh", "-c", "cloudflared tunnel --no-autoupdate run --token \"$$(cat /run/secrets/tunnel_token)\""]
-    secrets: [tunnel_token]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
     networks: [sentinel]
 
   # --- Sentinel control plane -------------------------------------------------
   sentinel-api:
     image: ${IMG_SENTINEL_API}
     restart: unless-stopped
+    # The images run unprivileged and need a writable /tmp.
+    tmpfs:
+      - /tmp
     environment:
-      NODE_ENV: production
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@sentinel-db:5432/sentinel
-      REDIS_URL: redis://sentinel-redis:6379
-      API_SECRET: ${SENTINEL_API_SECRET}
+      <<: &sentinel-common-env
+        NODE_ENV: production
+        # The application's own login: a non-superuser with DML only and
+        # INSERT/SELECT on audit_log, so the append-only audit trail holds by
+        # grant as well as by trigger. Migrations run as the owner
+        # (POSTGRES_USER) in a one-off container, never in these services.
+        DATABASE_URL: postgres://sentinel_app:${SENTINEL_APP_DB_PASSWORD}@sentinel-db:5432/sentinel
+        REDIS_URL: redis://sentinel-redis:6379
+        # Shared by every ingest sender (Wazuh integration, falcosidekick, Kuma,
+        # print). The worker presents it when it provisions Uptime Kuma's
+        # webhook back to sentinel-api.
+        INGEST_TOKEN: ${INGEST_TOKEN}
+        # Notifications. ntfy is reached on the compose network, not the mesh.
+        NTFY_URL: http://ntfy:80
+        NTFY_TOPIC: sentinel-alerts
+        SMTP_URL: ${SMTP_URL}
+        SMTP_FROM: ${SMTP_FROM}
+        ALERT_EMAIL_TO: ${ALERT_EMAIL_TO}
+        # Wazuh. The manager's API user is wazuh-wui; the app's default
+        # ('wazuh') does not exist on a stock manager.
+        WAZUH_API_URL: https://wazuh-manager:55000
+        WAZUH_API_USER: ${WAZUH_API_USER}
+        WAZUH_API_PASSWORD: ${WAZUH_API_PASSWORD}
+        OPENSEARCH_URL: https://wazuh-indexer:9200
+        OPENSEARCH_USER: admin
+        OPENSEARCH_PASSWORD: ${INDEXER_PASSWORD}
+        # The indexer and the manager API present certificates from the
+        # appliance's internal Wazuh CA (lib/wazuh.sh; container-to-container
+        # only, never user-facing). Node trusts it in addition to the public
+        # roots, so both are VERIFIED - the Wazuh API password is a manager
+        # admin credential and must not go to an unverified peer.
+        NODE_EXTRA_CA_CERTS: /etc/vibe-sentinel/wazuh-ca.pem
+        OPENSEARCH_INSECURE_TLS: "false"
+        # Identity-reconciliation check reads ${AUTHENTIK_API_URL}/api/v3/ with a
+        # view-only token; an empty token makes the check report "not configured".
+        AUTHENTIK_API_URL: ${AUTHENTIK_API_URL}
+        AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN}
+        # Generated reports and evidence files are part of the compliance record
+        # (plan §2.4): absolute paths on a host directory (owned by uid 10001,
+        # the image's user) so they survive container recreation and are inside
+        # the backup set. AI_ROUTER_URL is deliberately NOT set here - setting it
+        # turns on the AI digest and its disclosure log; modules/ai/setup.sh owns
+        # that choice.
+        REPORTS_DIR: /var/lib/sentinel/reports
+        EVIDENCE_DIR: /var/lib/sentinel/evidence
+      PORT: "4600"
+      SESSION_SECRET: ${SESSION_SECRET}
+      SENTINEL_DATA_KEY: ${SENTINEL_DATA_KEY}
       SENTINEL_DOMAIN: ${SENTINEL_DOMAIN}
       # Behind cloudflared the client address arrives in X-Forwarded-For.
       TRUST_PROXY: "true"
@@ -124,20 +184,19 @@ services:
       VIBE_OIDC_CLIENT_SECRET: ${VIBE_OIDC_CLIENT_SECRET}
       VIBE_OIDC_PUBLIC_URL: ${VIBE_OIDC_PUBLIC_URL}
       VIBE_OIDC_INTERNAL_BASE: ${VIBE_OIDC_INTERNAL_BASE}
-      SMTP_HOST: ${SMTP_HOST}
-      SMTP_PORT: ${SMTP_PORT}
-      SMTP_USERNAME: ${SMTP_USERNAME}
-      SMTP_FROM: ${SMTP_FROM}
-      AI_MODE: ${SENTINEL_AI_MODE}
-      WAZUH_API_URL: https://wazuh-manager:55000
-      WAZUH_API_PASSWORD: ${WAZUH_API_PASSWORD}
+    # The image runs as uid 10001. /var/log/vibe stays root:adm 0750; this
+    # supplementary group lets the API traverse it, and install.sh pre-creates
+    # sentinel-auth.log owned by 10001 (mode 0640, group adm) for it to append to.
+    group_add:
+      - "${HOST_ADM_GID}"
     volumes:
       - /etc/vibe-sentinel/preflight-risks.json:/etc/vibe-sentinel/preflight-risks.json:ro
-      # Host dir created by install.sh (mode 0750) before this service starts.
+      - /etc/vibe-sentinel/wazuh/clients/root-ca.pem:/etc/vibe-sentinel/wazuh-ca.pem:ro
       - /var/log/vibe:/var/log/vibe
+      - ${SENTINEL_DATA_DIR}/app:/var/lib/sentinel
     networks: [sentinel]
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4600/api/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 15s
       timeout: 10s
       retries: 10
@@ -146,25 +205,35 @@ services:
   sentinel-worker:
     image: ${IMG_SENTINEL_WORKER}
     restart: unless-stopped
+    # The images run unprivileged and need a writable /tmp.
+    tmpfs:
+      - /tmp
+    # The shared settings plus the worker's own. The worker has its own config
+    # (apps/worker/src/config.ts) and never reads the session secret, the
+    # field-encryption key or the OIDC client secret, so it is not given them.
+    # It has no HTTP listener, so there is no cheap healthcheck for it; module
+    # healthchecks see it as running/none.
     environment:
-      NODE_ENV: production
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@sentinel-db:5432/sentinel
-      REDIS_URL: redis://sentinel-redis:6379
-      OPENSEARCH_URL: https://wazuh-indexer:9200
-      AI_MODE: ${SENTINEL_AI_MODE}
-      # Identity-reconciliation check reads ${AUTHENTIK_API_URL}/api/v3/ with a
-      # view-only token; an empty token makes the check report "not configured".
-      AUTHENTIK_API_URL: ${AUTHENTIK_API_URL}
-      AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN}
+      <<: *sentinel-common-env
+      # Publish-only ntfy user's access token (install.sh provisions it; ntfy
+      # runs deny-all, so an empty token means push notifications fail).
+      NTFY_TOKEN: ${NTFY_TOKEN}
+      # Where the worker points Uptime Kuma's webhook notification.
+      SENTINEL_INTERNAL_URL: http://sentinel-api:4600
+    volumes:
+      - /etc/vibe-sentinel/wazuh/clients/root-ca.pem:/etc/vibe-sentinel/wazuh-ca.pem:ro
+      - ${SENTINEL_DATA_DIR}/app:/var/lib/sentinel
     networks: [sentinel]
 
   sentinel-web:
     image: ${IMG_SENTINEL_WEB}
     restart: unless-stopped
-    environment:
-      API_URL: http://sentinel-api:8080
-    volumes:
-      - ${SENTINEL_DATA_DIR}/certs:/certs:ro
+    # The images run unprivileged and need a writable /tmp.
+    tmpfs:
+      - /tmp
+    # Unprivileged nginx (uid 101) listens on :8080 and proxies /api/ and /auth/
+    # to sentinel-api:4600 (Vibe-Sentinel deploy/nginx.conf, Dockerfile.web);
+    # the tunnel routes sentinel.<domain> to sentinel-web:8080.
     networks: [sentinel]
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
@@ -198,7 +267,11 @@ services:
 
   # --- Wazuh single-node --------------------------------------------------
   # Agent ports 1514/1515 bind to the mesh interface ONLY (§2.2/§2.6);
-  # API 55000 loopback. Docker socket read-only for the docker listener.
+  # API 55000 and indexer 9200 loopback. No Docker socket: nothing here enables
+  # the docker-listener wodle, and even a read-only socket is root on the host.
+  # Certificates, opensearch.yml, internal_users.yml, ossec.conf and the
+  # Sentinel rule pack are rendered under /etc/vibe-sentinel/wazuh by
+  # lib/wazuh.sh before any of these start (wazuh-docker single-node layout).
   wazuh-manager:
     image: ${IMG_WAZUH_MANAGER}
     restart: unless-stopped
@@ -206,18 +279,42 @@ services:
     environment:
       INDEXER_URL: https://wazuh-indexer:9200
       INDEXER_USERNAME: admin
-      INDEXER_PASSWORD: ${WAZUH_API_PASSWORD}
+      INDEXER_PASSWORD: ${INDEXER_PASSWORD}
+      FILEBEAT_SSL_VERIFICATION_MODE: full
+      SSL_CERTIFICATE_AUTHORITIES: /etc/ssl/root-ca.pem
+      SSL_CERTIFICATE: /etc/ssl/filebeat.pem
+      SSL_KEY: /etc/ssl/filebeat.key
       API_USERNAME: wazuh-wui
       API_PASSWORD: ${WAZUH_API_PASSWORD}
+      # Written to /var/ossec/etc/authd.pass by 10-sentinel.sh; enrollment
+      # requires it (<use_password>yes</use_password>).
       WAZUH_ENROLLMENT_PASSWORD: ${WAZUH_ENROLLMENT_PASSWORD}
     ports:
       - "${MESH_BIND_IP}:1514:1514"
       - "${MESH_BIND_IP}:1515:1515"
       - "127.0.0.1:55000:55000"
     volumes:
-      - wazuh-manager-config:/wazuh-config-mount
-      - wazuh-manager-data:/var/ossec/data
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - wazuh-api-configuration:/var/ossec/api/configuration
+      - wazuh-etc:/var/ossec/etc
+      - wazuh-logs:/var/ossec/logs
+      - wazuh-queue:/var/ossec/queue
+      - wazuh-var-multigroups:/var/ossec/var/multigroups
+      - wazuh-integrations:/var/ossec/integrations
+      - wazuh-active-response:/var/ossec/active-response/bin
+      - wazuh-agentless:/var/ossec/agentless
+      - wazuh-wodles:/var/ossec/wodles
+      - filebeat-etc:/etc/filebeat
+      - filebeat-var:/var/lib/filebeat
+      # Copied over /var/ossec/etc/ossec.conf on every start by the image.
+      - /etc/vibe-sentinel/wazuh/manager/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      # Installs the custom-sentinel integration, the API cert and authd.pass.
+      - /etc/vibe-sentinel/wazuh/manager/10-sentinel.sh:/entrypoint-scripts/10-sentinel.sh:ro
+      # Sentinel rules/decoders (ossec.conf <rule_dir>sentinel/rules), the
+      # integration source, internal TLS and the ingest token (root:wazuh 0640).
+      - /etc/vibe-sentinel/wazuh/manager/sentinel:/var/ossec/sentinel:ro
+      - /etc/vibe-sentinel/wazuh/manager/sentinel/tls/root-ca.pem:/etc/ssl/root-ca.pem:ro
+      - /etc/vibe-sentinel/wazuh/manager/sentinel/tls/wazuh-manager.pem:/etc/ssl/filebeat.pem:ro
+      - /etc/vibe-sentinel/wazuh/manager/sentinel/tls/wazuh-manager-key.pem:/etc/ssl/filebeat.key:ro
     networks: [sentinel]
     healthcheck:
       test: ["CMD-SHELL", "/var/ossec/bin/wazuh-control status | grep -q 'wazuh-analysisd is running' || exit 1"]
@@ -232,6 +329,9 @@ services:
     hostname: wazuh-indexer
     environment:
       OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      # Read only by the healthcheck below; the indexer takes its users from
+      # opensearch-security/internal_users.yml (bcrypt, rendered by lib/wazuh.sh).
+      INDEXER_PASSWORD: ${INDEXER_PASSWORD}
     ulimits:
       memlock:
         soft: -1
@@ -243,9 +343,12 @@ services:
       - "127.0.0.1:9200:9200"
     volumes:
       - wazuh-indexer-data:/var/lib/wazuh-indexer
+      - /etc/vibe-sentinel/wazuh/indexer/certs:/usr/share/wazuh-indexer/certs:ro
+      - /etc/vibe-sentinel/wazuh/indexer/opensearch.yml:/usr/share/wazuh-indexer/opensearch.yml:ro
+      - /etc/vibe-sentinel/wazuh/indexer/internal_users.yml:/usr/share/wazuh-indexer/opensearch-security/internal_users.yml:ro
     networks: [sentinel]
     healthcheck:
-      test: ["CMD-SHELL", "curl -sk https://127.0.0.1:9200/_cluster/health -u admin:admin | grep -Eq '\"status\":\"(green|yellow)\"' || exit 1"]
+      test: ["CMD-SHELL", "curl -s --cacert /usr/share/wazuh-indexer/certs/root-ca.pem https://wazuh-indexer:9200/_cluster/health -u \"admin:$$INDEXER_PASSWORD\" | grep -Eq '\"status\":\"(green|yellow)\"' || exit 1"]
       interval: 30s
       timeout: 15s
       retries: 20
@@ -256,13 +359,19 @@ services:
     restart: unless-stopped
     hostname: wazuh-dashboard
     environment:
-      INDEXER_URL: https://wazuh-indexer:9200
+      INDEXER_USERNAME: admin
+      INDEXER_PASSWORD: ${INDEXER_PASSWORD}
       WAZUH_API_URL: https://wazuh-manager
+      DASHBOARD_USERNAME: kibanaserver
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
       API_USERNAME: wazuh-wui
       API_PASSWORD: ${WAZUH_API_PASSWORD}
+    volumes:
+      - /etc/vibe-sentinel/wazuh/dashboard/certs:/usr/share/wazuh-dashboard/certs:ro
+      - /etc/vibe-sentinel/wazuh/dashboard/opensearch_dashboards.yml:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
     networks: [sentinel]
     healthcheck:
-      test: ["CMD-SHELL", "curl -sk https://127.0.0.1:5601/status -o /dev/null || curl -s http://127.0.0.1:5601/status -o /dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -sk https://127.0.0.1:5601/status -o /dev/null || exit 1"]
       interval: 30s
       timeout: 15s
       retries: 10
@@ -270,6 +379,24 @@ services:
 
   # --- Built-in restic backup (§2.4) — ONLY for firms without Vibe Vault.
   # --- Enabled by install.sh with:  --profile no-vault
+  # Database dumps: the pinned Postgres image, so pg_dump matches the server
+  # (the restic image has none). Writes ${SENTINEL_DATA_DIR}/pgdump, which
+  # sentinel-backup refuses to back up until that day's dump is complete.
+  sentinel-pgdump:
+    image: ${IMG_POSTGRES}
+    profiles: ["no-vault"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/backup/pgdump-loop.sh"]
+    environment:
+      PGHOST: sentinel-db
+      PGUSER: ${POSTGRES_USER}
+      BACKUP_WINDOW: ${BACKUP_WINDOW}
+    secrets: [pg_password]
+    volumes:
+      - ${SENTINEL_MODULES_DIR}/core/backup:/opt/backup:ro
+      - ${SENTINEL_DATA_DIR}/pgdump:/dumps
+    networks: [sentinel]
+
   sentinel-backup:
     image: ${IMG_RESTIC}
     profiles: ["no-vault"]
@@ -279,9 +406,6 @@ services:
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY}
       RESTIC_PASSWORD_FILE: /run/secrets/restic_password
       BACKUP_WINDOW: ${BACKUP_WINDOW}
-      PGHOST: sentinel-db
-      PGUSER: ${POSTGRES_USER}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
     secrets: [restic_password]
     volumes:
       - ${SENTINEL_MODULES_DIR}/core/backup:/opt/backup:ro

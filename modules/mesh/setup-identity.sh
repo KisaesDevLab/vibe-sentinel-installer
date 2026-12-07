@@ -100,11 +100,12 @@ ak() { # METHOD path [json-body]
   local method="$1" path="$2" body="${3:-}" tmp
   tmp="$(mktemp)"
   local args=(-sS --max-time 30 -o "$tmp" -w '%{http_code}' -X "$method" "$API/$path"
-              -H "Authorization: Bearer $TOKEN" -H "Accept: application/json")
-  [ -n "$body" ] && args+=(-H "Content-Type: application/json" --data "$body")
+              -H "Accept: application/json")
+  [ -n "$body" ] && args+=(-H "Content-Type: application/json" --data-binary @-)
   # curl prints the code even when the connection fails (000); only an empty
-  # capture needs the fallback.
-  AK_HTTP="$(curl "${args[@]}" 2>/dev/null)" || true
+  # capture needs the fallback. The token (header file via process
+  # substitution) and the body (stdin) stay off the command line.
+  AK_HTTP="$(printf '%s' "$body" | curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") 2>/dev/null)" || true
   AK_HTTP="${AK_HTTP:-000}"
   cat "$tmp"; rm -f "$tmp"
 }

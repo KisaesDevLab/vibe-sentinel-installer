@@ -18,19 +18,19 @@ if [ -f "$SENTINEL_ETC/secrets/cf_api_token" ]; then
   TOKEN="$(cat "$SENTINEL_ETC/secrets/cf_api_token")"
   DOMAIN="$(jq -r '.firm.domain // empty' "$SENTINEL_ETC/config.json" 2>/dev/null || true)"
   if [ -n "${DOMAIN:-}" ]; then
-    ZONE_ID="$(curl -sS -H "Authorization: Bearer $TOKEN" \
+    ZONE_ID="$(curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
       "https://api.cloudflare.com/client/v4/zones?name=$DOMAIN" | jq -r '.result[0].id // empty')"
     if [ -n "$ZONE_ID" ]; then
       # Rate-limit rules live in the http_ratelimit ruleset entrypoint; drop the
       # two rules this module added by description.
-      RS_ID="$(curl -sS -H "Authorization: Bearer $TOKEN" \
+      RS_ID="$(curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
         "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/rulesets?phase=http_ratelimit" \
         | jq -r '.result[]? | select(.phase=="http_ratelimit") | .id' | head -n1)"
       if [ -n "${RS_ID:-}" ]; then
-        KEEP="$(curl -sS -H "Authorization: Bearer $TOKEN" \
+        KEEP="$(curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
           "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/rulesets/$RS_ID" \
           | jq '[.result.rules[]? | select((.description // "") | startswith("vibe-sentinel: vaultwarden") | not)]')"
-        curl -sS -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+        curl -sS -X PUT -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") -H "Content-Type: application/json" \
           --data "$(jq -n --argjson r "$KEEP" '{rules:$r}')" \
           "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/rulesets/$RS_ID" >/dev/null || true
       fi

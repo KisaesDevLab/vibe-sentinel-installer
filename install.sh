@@ -7,7 +7,8 @@
 #
 # Flow: parse args → require root → host preflight → wizard (or config file)
 # → credential preflight (Cloudflare scopes, SMTP, DNS, Vibe Auth reachability)
-# → secrets + .env(600) → merged compose → Cloudflare provisioning → §2.6
+# → image-pin check → secrets → Cloudflare provisioning (tunnel token) →
+# .env(600) + merged compose → DB role/migrations/seed → §2.6
 # first-boot ordering with a health gate on every step. A failed gate halts
 # with the step name and remediation text; the installer never leaves a
 # half-built stack silently.
@@ -47,6 +48,12 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=lib/database.sh
+. "$INSTALLER_ROOT/lib/database.sh"
+# shellcheck source=lib/wazuh.sh
+. "$INSTALLER_ROOT/lib/wazuh.sh"
+# shellcheck source=lib/ntfy.sh
+. "$INSTALLER_ROOT/lib/ntfy.sh"
 # shellcheck source=lib/cloudflare.sh
 . "$INSTALLER_ROOT/lib/cloudflare.sh"
 # shellcheck source=wizard/wizard.sh
@@ -167,14 +174,16 @@ run_preflight identity.sh   preflight_identity   || PREFLIGHT_B_FAILED=1
   die "Preflight failed on the firm-supplied inputs — see the FAIL lines above." \
       "Fix the token scopes / SMTP / DNS / Vibe Auth issue named above and re-run. Your wizard answers are saved in $SENTINEL_CONFIG."
 
+# Image pins: loud warning for every unpinned image; REQUIRE_PINNED_IMAGES=1
+# refuses here, before anything is generated or provisioned.
+check_image_pins
+
 # ---------------------------------------------------------------------------
-# Generate: secrets, .env (600), staged modules, merged compose
+# Secrets first: the Cloudflare steps below read the API token from them, and
+# the tunnel token they fetch must exist before .env is rendered (merge_compose
+# inlines every ${VAR}, including cloudflared's TUNNEL_TOKEN).
 # ---------------------------------------------------------------------------
 write_docker_secrets
-write_env_file
-stage_modules
-validate_env_schema
-merge_compose
 
 # ---------------------------------------------------------------------------
 # Cloudflare provisioning: tunnel, ingress (http2Origin for NetBird gRPC),
@@ -197,10 +206,36 @@ cf_protect_dashboard "Wazuh Dashboard"     "wazuh.$DOMAIN"    "$EMAIL_DOMAIN"
 cf_protect_dashboard "NetBird Admin"       "nb-admin.$DOMAIN" "$EMAIL_DOMAIN"
 
 # ---------------------------------------------------------------------------
+# Render: .env (600), staged modules, merged compose
+# ---------------------------------------------------------------------------
+write_env_file
+stage_modules
+validate_env_schema
+merge_compose
+
+# Wazuh: internal CA + certs, indexer users, dashboard config, and the
+# Sentinel rule pack + custom-sentinel integration copied out of the pinned
+# sentinel-api image (lib/wazuh.sh). Before anything that mounts them starts.
+prepare_wazuh
+
+# ntfy runs deny-all: sentinel-worker publishes as a write-only user with an
+# access token. A newly issued token has to reach the worker's environment,
+# which merge_compose inlines, so re-render when it changes.
+ntfy_rc=0
+provision_ntfy_publisher || ntfy_rc=$?
+if [ "$ntfy_rc" -eq 10 ]; then
+  write_env_file
+  merge_compose
+elif [ "$ntfy_rc" -ne 0 ]; then
+  die "ntfy publisher provisioning failed."
+fi
+
+# ---------------------------------------------------------------------------
 # First-boot ordering (§2.6) — every step gated on health, halt on failure:
 # Postgres/Redis → certs wildcard → Sentinel API/web → Wazuh indexer →
 # manager → dashboard → ntfy → CrowdSec → Falco → mesh → keys → pulse →
 # print → scan. (No identity step: Vibe Auth is already up — Decision 27.)
+# ntfy is already running: provision_ntfy_publisher started it above.
 # ---------------------------------------------------------------------------
 up() { compose_cmd up -d --no-deps "$@"; }
 
@@ -221,16 +256,31 @@ wait_healthy "Wildcard certificate (*.${DOMAIN} via ACME DNS-01)" 600 \
   "The lego sidecar could not obtain the wildcard certificate. Check the Cloudflare token's Zone DNS:Edit scope and outbound 443 to Let's Encrypt; logs: docker compose logs sentinel-certs" \
   check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
 
-# 3. Sentinel API / web / worker
-# /var/log/vibe is the vibe-auth-json-v1 transport: sentinel-api appends one
-# JSON line per sign-in event to sentinel-auth.log and the Wazuh agent and
-# CrowdSec on the host read /var/log/vibe/*-auth.log. 0750 root:adm so the
-# host readers in `adm` can read it and nothing else can.
-install -d -m 0750 -o root -g adm /var/log/vibe 2>/dev/null || install -d -m 0750 /var/log/vibe
+# 3. Database role + migrations + seed, then Sentinel API / web / worker.
+# Nothing migrates on API boot: the schema is applied here, as the database
+# owner, in a one-off container, before the API (which connects as the
+# non-superuser sentinel_app) starts.
+# Host directories the sentinel-api container mounts are created first, so
+# the one-off migration container does not make Docker create them root-owned.
+ensure_app_data_dirs
+prepare_database
 up sentinel-api sentinel-worker sentinel-web
+# sentinel-api publishes no host port; its container healthcheck probes
+# http://127.0.0.1:4600/api/healthz from inside.
 wait_healthy "Sentinel API" 300 \
-  "sentinel-api failed its /healthz. Check DB migration logs: docker compose logs sentinel-api" \
-  check_http_ok "http://127.0.0.1:8081/healthz"
+  "sentinel-api failed its /api/healthz. In production it refuses to start without SESSION_SECRET, INGEST_TOKEN and SENTINEL_DATA_KEY; logs: docker compose logs sentinel-api" \
+  check_container_healthy sentinel-api
+wait_healthy "Sentinel web (nginx)" 120 \
+  "sentinel-web did not answer on :8080 — docker compose logs sentinel-web" \
+  check_container_healthy sentinel-web
+
+# 3b. Cloudflare Tunnel connector: publishes sentinel.<domain> and the other
+# §2.6 tunnel hostnames. The image is distroless with no healthcheck, so the
+# gate is "running" — a bad token makes it exit and restart-loop.
+up cloudflared
+wait_healthy "Cloudflare Tunnel connector" 60 \
+  "cloudflared is not running. Usually the tunnel token is wrong or was revoked; logs: docker compose logs cloudflared" \
+  check_container_healthy cloudflared
 
 # 3a. Break-glass Owner (plan §2.3). This is the only credential that does not
 # depend on Vibe Auth, which is the whole point of it — so it is displayed once,
@@ -245,12 +295,12 @@ provision_break_glass() {
   local qi_email
   qi_email="$(config_get '.firm.qi_email')"
   [ -n "$qi_email" ] || die "No QI email on the firm record — re-run the wizard before provisioning break-glass."
-  compose_cmd exec -T sentinel-api node --experimental-strip-types \
+  compose_cmd exec -T sentinel-api node_modules/.bin/tsx \
     apps/api/src/ops/provision-break-glass.ts --email "$qi_email"
 }
 if provision_break_glass; then
   # Pause so the credential is not scrolled off by the remaining install output.
-  if [ "${UNATTENDED:-false}" != "true" ] && [ -t 0 ]; then
+  if [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
     printf '\nWrite the credential above down now — it cannot be shown again.\nPress Enter to continue the install: '
     read -r _
   else
@@ -262,9 +312,12 @@ fi
 
 # 4-6. Wazuh: indexer → manager → dashboard
 up wazuh-indexer
+# Container health, not a host curl: the indexer answers a request without
+# credentials with 401, so a credential-less probe could never pass.
 wait_healthy "Wazuh indexer (OpenSearch)" 600 \
   "OpenSearch did not go green. Verify vm.max_map_count=262144 (preflight set it) and free RAM; logs: docker compose logs wazuh-indexer" \
-  check_http_ok "https://127.0.0.1:9200/_cluster/health" insecure
+  check_container_healthy wazuh-indexer
+wazuh_apply_security
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
   "The Wazuh manager did not become healthy — check docker compose logs wazuh-manager" \
@@ -362,7 +415,8 @@ fi
 # Backup: firms without Vibe Vault get the built-in restic job (§2.4).
 if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'vibe-vault'; then
   log "No Vibe Vault detected on this host — enabling the built-in restic backup job (profile no-vault)."
-  compose_cmd --profile no-vault up -d sentinel-backup
+  install -d -m 0700 "${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/pgdump"
+  compose_cmd --profile no-vault up -d sentinel-pgdump sentinel-backup
 fi
 
 # AI module: config only, no container.

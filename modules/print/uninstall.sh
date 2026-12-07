@@ -3,17 +3,18 @@
 # printer-isolation firewall rules, and (after the top-level uninstall.sh has
 # offered a data export) the print volumes.
 #
-# The spool volume can contain rendered client documents awaiting release, so
-# it is dropped only when REMOVE_VOLUMES=1 is set explicitly after the export
-# prompt — and then with a secure delete pass, not a plain volume rm.
+# The gateway keeps all of its state - jobs, printers, templates and the
+# hash-chained audit trail - in SQLite in the print-data volume. It is dropped
+# only when REMOVE_VOLUMES=1 is set explicitly after the export prompt, and
+# then with an overwrite pass first, not a plain volume rm.
 set -euo pipefail
 SENTINEL_ETC="${SENTINEL_ETC:-/etc/vibe-sentinel}"
 COMPOSE="${SENTINEL_COMPOSE:-$SENTINEL_ETC/compose.yml}"
 ENVF="${SENTINEL_ENV_FILE:-$SENTINEL_ETC/.env}"
 REMOVE_VOLUMES="${REMOVE_VOLUMES:-0}"
 
-docker compose -f "$COMPOSE" --env-file "$ENVF" rm -sf \
-  vibe-print vibe-print-release vibe-print-scanner-inbox || true
+# One service: vibe-printer (the retargeted product; see compose.yml).
+docker compose -f "$COMPOSE" --env-file "$ENVF" rm -sf vibe-printer || true
 
 # Remove the printer-isolation nftables table this module created.
 if command -v nft >/dev/null 2>&1; then
@@ -24,14 +25,18 @@ rm -f /etc/nftables.d/vibe-print.nft \
       "$SENTINEL_ETC/modules/print/netbird-printer-policy.json" 2>/dev/null || true
 
 if [ "$REMOVE_VOLUMES" = "1" ]; then
-  # Overwrite spooled job data before dropping the volume.
-  for v in print-spool print-scanner-inbox; do
-    docker run --rm -v "vibe-sentinel_${v}:/target" alpine:3 \
-      sh -c 'find /target -type f -exec shred -u -n 1 {} + 2>/dev/null; rm -rf /target/* 2>/dev/null' \
-      >/dev/null 2>&1 || true
-  done
-  for v in print-spool print-cups-config print-scanner-inbox; do
-    docker volume rm -f "vibe-sentinel_${v}" 2>/dev/null || true
+  # The deployment's own (pinned) Postgres image: busybox shred, no extra pull
+  # of an unpinned image.
+  img="$(grep -m1 '^IMG_POSTGRES=' "$ENVF" 2>/dev/null | cut -d= -f2- || true)"
+  img="${img:-alpine:3.20}"
+  # print-data is current; the other names exist only on hosts installed
+  # before the 2026-08-28 retarget.
+  for v in print-data print-spool print-scanner-inbox print-cups-config; do
+    docker volume inspect "vibe-sentinel_${v}" >/dev/null 2>&1 || continue
+    docker run --rm --entrypoint sh -v "vibe-sentinel_${v}:/target" "$img" \
+      -c 'find /target -type f -exec shred -u -n 1 {} + 2>/dev/null; rm -rf /target/* 2>/dev/null' \
+      >/dev/null 2>&1 || echo "WARN: overwrite pass failed for vibe-sentinel_${v}; removing it anyway." >&2
+    docker volume rm -f "vibe-sentinel_${v}" >/dev/null 2>&1 || true
   done
 fi
 

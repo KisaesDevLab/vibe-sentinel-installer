@@ -8,13 +8,21 @@ CF_API="https://api.cloudflare.com/client/v4"
 
 cf_token() { secret_value cf_api_token; }
 
+# The API token never appears on a command line (visible to every local user
+# in `ps`): the header reaches curl through a process-substitution file
+# (`-H @file`, printf is a builtin), and request bodies — the tunnel-create
+# body carries the tunnel secret — go on stdin.
 cf_api_call() { # METHOD path [json-body]
-  local method="$1" path="$2" body="${3:-}"
+  local method="$1" path="$2" body="${3:-}" token
+  token="$(cf_token)"
   local args=(-sS --max-time 30 -X "$method" "$CF_API$path"
-              -H "Authorization: Bearer $(cf_token)"
               -H "Content-Type: application/json")
-  [ -n "$body" ] && args+=(--data "$body")
-  curl "${args[@]}"
+  if [ -n "$body" ]; then
+    printf '%s' "$body" | curl "${args[@]}" --data-binary @- \
+      -H @<(printf 'Authorization: Bearer %s\n' "$token")
+  else
+    curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$token")
+  fi
 }
 
 cf_ok() { jq -e '.success == true' >/dev/null 2>&1; }
@@ -90,13 +98,21 @@ cf_ensure_tunnel() { # name -> echoes tunnel id; stores credentials secret
       "Check the API token has Cloudflare Tunnel:Edit. Response: $(printf '%s' "$resp" | jq -c '.errors')"
     id="$(printf '%s' "$resp" | jq -r '.result.id')"
     ( umask 077; printf '%s' "$secret" >"$SECRETS_DIR/tunnel_secret" )
-    log_ok "Tunnel created: $name ($id)"
+    log_ok "Tunnel created: $name ($id)" >&2
   else
-    log_ok "Tunnel already exists: $name ($id)"
+    log_ok "Tunnel already exists: $name ($id)" >&2
   fi
-  # Token for cloudflared
+  # Token for cloudflared. Checked before it is written: an error response's
+  # `.result` is null, which used to land in the secret as the literal "null".
+  local token
   resp="$(cf_api_call GET "/accounts/$CF_ACCOUNT_ID/cfd_tunnel/$id/token")"
-  ( umask 077; printf '%s' "$resp" | jq -r '.result' >"$SECRETS_DIR/tunnel_token" )
+  printf '%s' "$resp" | cf_ok || die "Could not fetch the connector token for tunnel '$name' ($id)." \
+    "Check the API token has Cloudflare Tunnel:Read/Edit on this account. Response: $(printf '%s' "$resp" | jq -c '.errors' 2>/dev/null)"
+  token="$(printf '%s' "$resp" | jq -r '.result // empty | strings')"
+  [ -n "$token" ] && [ "$token" != "null" ] || die "Cloudflare returned no connector token for tunnel '$name' ($id)." \
+    "Re-run; if it persists, check the tunnel in the Cloudflare dashboard (Zero Trust > Networks > Tunnels)."
+  ( umask 077; printf '%s' "$token" >"$SECRETS_DIR/tunnel_token" )
+  chmod 600 "$SECRETS_DIR/tunnel_token"
   printf '%s' "$id"
 }
 

@@ -34,6 +34,14 @@ services:
       - /usr/bin/falco
       - -o
       - engine.kind=modern_ebpf
+      # Hand every event to falcosidekick, which forwards it to sentinel-api.
+      # Without this Falco detects and tells no one.
+      - -o
+      - json_output=true
+      - -o
+      - http_output.enabled=true
+      - -o
+      - http_output.url=http://falcosidekick:2801/
     environment:
       HOST_ROOT: /host
     volumes:
@@ -54,7 +62,11 @@ services:
     image: ${IMG_FALCOSIDEKICK}
     restart: unless-stopped
     environment:
-      WEBHOOK_ADDRESS: http://sentinel-api:8080/ingest/falco
+      WEBHOOK_ADDRESS: http://sentinel-api:4600/api/ingest/falco
+      # sentinel-api rejects ingest without the shared token. falcosidekick's
+      # env format is "name:value[,name:value]"; the token is hex, so it never
+      # contains either separator.
+      WEBHOOK_CUSTOMHEADERS: "x-sentinel-token:${INGEST_TOKEN}"
       NTFY_URL: http://ntfy
       NTFY_TOPIC: sentinel-alerts
       LISTENADDRESS: 0.0.0.0

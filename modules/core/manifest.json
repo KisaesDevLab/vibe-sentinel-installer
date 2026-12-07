@@ -31,7 +31,7 @@
       "/api/auth/break-glass"
     ],
     "edgeGate": false,
-    "internalUrl": "http://sentinel-api:8080",
+    "internalUrl": "http://sentinel-api:4600",
     "breakglassService": "sentinel-api",
     "breakglassCommand": [
       "node_modules/.bin/tsx",

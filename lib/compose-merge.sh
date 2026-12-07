@@ -35,14 +35,25 @@ merge_compose() {
   local files
   files="$(module_compose_files)"
   log "Merging module compose files: $files"
+  # --profile no-vault: `config` renders only services in active profiles, so
+  # without it the built-in backup services vanish from the merged file and
+  # install.sh's `--profile no-vault up` has nothing to start. The rendered
+  # services keep their `profiles:` key, so a plain `up -d` still skips them.
+  # umask 077: the rendered file has every secret from .env interpolated in.
+  local old_umask rc=0
+  old_umask="$(umask)"; umask 077
+  rm -f "$SENTINEL_COMPOSE.tmp"
   # shellcheck disable=SC2086
-  if ! docker compose --project-name vibe-sentinel --project-directory "$SENTINEL_ETC" \
-        --env-file "$SENTINEL_ENV_FILE" $files config -o "$SENTINEL_COMPOSE.tmp"; then
+  docker compose --project-name vibe-sentinel --project-directory "$SENTINEL_ETC" \
+        --env-file "$SENTINEL_ENV_FILE" --profile no-vault $files config -o "$SENTINEL_COMPOSE.tmp" || rc=$?
+  umask "$old_umask"
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$SENTINEL_COMPOSE.tmp"
     die "docker compose config failed while merging module files." \
         "Run the command above manually to see the offending module; fix its env.schema values in $SENTINEL_ENV_FILE."
   fi
+  chmod 600 "$SENTINEL_COMPOSE.tmp"
   mv "$SENTINEL_COMPOSE.tmp" "$SENTINEL_COMPOSE"
-  chmod 600 "$SENTINEL_COMPOSE"
   log_ok "Merged compose written to $SENTINEL_COMPOSE"
 }
 

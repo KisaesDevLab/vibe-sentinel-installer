@@ -41,6 +41,12 @@ INSTALLER_ROOT="${INSTALLER_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=../lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=../lib/database.sh
+. "$INSTALLER_ROOT/lib/database.sh"
+# shellcheck source=../lib/wazuh.sh
+. "$INSTALLER_ROOT/lib/wazuh.sh"
+# shellcheck source=../lib/ntfy.sh
+. "$INSTALLER_ROOT/lib/ntfy.sh"
 
 DEPLOYED_MANIFEST="$SENTINEL_ETC/versions/manifest.json"
 UPGRADE_LOG_DIR="${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/upgrades"
@@ -166,12 +172,21 @@ for key in $CHANGED_IMAGES; do
   gated="$(jq -r --arg k "$key" '.images[$k].harness_gated // false' "$MANIFEST_FILE")"
   [ "$gated" = "true" ] || continue
   passed="$(jq -r --arg k "$key" '.images[$k].harness_passed // false' "$MANIFEST_FILE")"
+  tag="$(jq -r --arg k "$key" '.images[$k].tag // "?"' "$MANIFEST_FILE")"
+  digest="$(jq -r --arg k "$key" '.images[$k].digest // ""' "$MANIFEST_FILE")"
+  passed_digest="$(jq -r --arg k "$key" '.images[$k].harness_passed_digest // ""' "$MANIFEST_FILE")"
   if [ "$passed" != "true" ]; then
-    tag="$(jq -r --arg k "$key" '.images[$k].tag // "?"' "$MANIFEST_FILE")"
     log_err "GATE: $key → $tag has not passed the harness (harness_passed: false)"
     GATE_BLOCKED="$GATE_BLOCKED $key"
+  elif [ -n "$digest" ] && [ "${digest#sha256:TODO}" = "$digest" ] \
+       && [ -n "$passed_digest" ] && [ "$passed_digest" != "$digest" ]; then
+    # The harness ran against a different build than the one pinned now.
+    log_err "GATE: $key → $digest is pinned, but the harness passed $passed_digest"
+    GATE_BLOCKED="$GATE_BLOCKED $key"
+  elif [ -z "$digest" ] || [ "${digest#sha256:TODO}" != "$digest" ]; then
+    log_warn "GATE: $key → $tag passed the harness, but the target is NOT digest-pinned — what runs is whatever upstream tags $tag at pull time, not necessarily the build the harness saw."
   else
-    log_ok "GATE: $key has passed the harness for the target version"
+    log_ok "GATE: $key has passed the harness for the target version ($digest)"
   fi
 done
 
@@ -199,6 +214,10 @@ for m in $SELECTED_MODULES; do
   done
 done
 [ -n "$MIGRATION_STEPS" ] || log "  (no module migration steps for this upgrade)"
+
+# Image pins: warning, or a refusal under REQUIRE_PINNED_IMAGES=1 — before
+# the snapshot, so a refusal changes nothing.
+check_image_pins
 
 if [ "$DRY_RUN" -eq 1 ]; then
   hr 2>/dev/null || true
@@ -234,14 +253,23 @@ take_restic_snapshot() {
   log "Taking a pre-upgrade restic snapshot with the built-in backup job."
   local workdir db
   workdir="$(mktemp -d)"
+  chmod 700 "$workdir"
+  # Both databases always exist (db-init creates vaultwarden on every install),
+  # so a failed dump is a failed snapshot, not a skipped module. Fail here,
+  # while the stack is still running untouched.
   for db in sentinel vaultwarden; do
-    compose_cmd exec -T sentinel-db pg_dump -U "$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" | cut -d= -f2)" \
-      -Fc -d "$db" >"$workdir/$db.dump" 2>/dev/null \
-      || log_warn "pg_dump $db failed (the database may not exist for the selected modules)"
+    if ! compose_cmd exec -T sentinel-db pg_dump -U "$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" | cut -d= -f2)" \
+         -Fc -d "$db" >"$workdir/$db.dump" || [ ! -s "$workdir/$db.dump" ]; then
+      log_err "pg_dump $db failed — no restore point for that database."
+      rm -rf "$workdir"
+      return 1
+    fi
   done
-  compose_cmd --profile no-vault run --rm --no-deps \
+  # --entrypoint: the service's own entrypoint is the endless backup loop,
+  # which would ignore the command below and never return.
+  compose_cmd --profile no-vault run --rm --no-deps -T --entrypoint /bin/sh \
     -v "$workdir:/preupgrade:ro" sentinel-backup \
-    sh -c 'restic snapshots >/dev/null 2>&1 || restic init; restic backup --tag sentinel-preupgrade /preupgrade /data/sentinel' \
+    -c 'set -e; restic snapshots >/dev/null 2>&1 || restic init; restic backup --tag sentinel-preupgrade --exclude /data/sentinel/restic-repo --exclude /data/sentinel/exports /preupgrade /data/sentinel' \
     || { rm -rf "$workdir"; return 1; }
   rm -rf "$workdir"
   SNAPSHOT_METHOD="restic-builtin"
@@ -263,6 +291,12 @@ else
   fi
   log_ok "Pre-upgrade snapshot taken via $SNAPSHOT_METHOD${SNAPSHOT_ID:+ (id $SNAPSHOT_ID)}"
 fi
+
+# Generate any secret this version needs that the host does not have yet
+# (SESSION_SECRET, INGEST_TOKEN, SENTINEL_DATA_KEY, the sentinel_app password,
+# ...). Existing secrets are never rotated. Done BEFORE the stack stops, so a
+# failure here leaves the old version running.
+write_docker_secrets
 
 # ---------------------------------------------------------------------------
 # 4. Stop the stack — migrations run against a stopped stack
@@ -298,6 +332,23 @@ stage_modules
 validate_env_schema
 merge_compose
 
+# Wazuh: internal CA + certs, indexer users, dashboard config, and the
+# Sentinel rule pack + custom-sentinel integration copied out of the pinned
+# sentinel-api image (lib/wazuh.sh). Before anything that mounts them starts.
+prepare_wazuh
+
+# ntfy runs deny-all: sentinel-worker publishes as a write-only user with an
+# access token. A newly issued token has to reach the worker's environment,
+# which merge_compose inlines, so re-render when it changes.
+ntfy_rc=0
+provision_ntfy_publisher || ntfy_rc=$?
+if [ "$ntfy_rc" -eq 10 ]; then
+  write_env_file
+  merge_compose
+elif [ "$ntfy_rc" -ne 0 ]; then
+  die "ntfy publisher provisioning failed."
+fi
+
 log "Pulling target images."
 compose_cmd pull --quiet || log_warn "Some images could not be pulled — startup will fail if any are missing locally."
 
@@ -317,15 +368,28 @@ wait_healthy "Wildcard certificate" 300 \
   "The certs sidecar did not publish a wildcard certificate; logs: docker compose logs sentinel-certs" \
   check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
 
+# Schema: nothing migrates on API boot. Role, migrations (as the owner, in a
+# one-off container) and the idempotent seed run here, before the API starts.
+ensure_app_data_dirs
+prepare_database
+
 up sentinel-api sentinel-worker sentinel-web
 wait_healthy "Sentinel API" 420 \
-  "sentinel-api failed its /healthz after the upgrade — its Drizzle migrations run on boot; logs: docker compose logs sentinel-api" \
-  check_http_ok "http://127.0.0.1:8081/healthz"
+  "sentinel-api failed its /api/healthz after the upgrade; logs: docker compose logs sentinel-api" \
+  check_container_healthy sentinel-api
+wait_healthy "Sentinel web (nginx)" 120 \
+  "sentinel-web did not answer on :8080 — docker compose logs sentinel-web" \
+  check_container_healthy sentinel-web
+up cloudflared
+wait_healthy "Cloudflare Tunnel connector" 60 \
+  "cloudflared is not running — docker compose logs cloudflared" \
+  check_container_healthy cloudflared
 
 up wazuh-indexer
 wait_healthy "Wazuh indexer" 600 \
   "OpenSearch did not go green; logs: docker compose logs wazuh-indexer" \
-  check_http_ok "https://127.0.0.1:9200/_cluster/health" insecure
+  check_container_healthy wazuh-indexer
+wazuh_apply_security
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
   "The Wazuh manager did not become healthy — docker compose logs wazuh-manager" \
@@ -369,16 +433,25 @@ if module_selected pulse; then
     check_container_healthy uptime-kuma
 fi
 if module_selected print; then
-  up vibe-print vibe-print-release vibe-print-scanner-inbox
+  # One service: the vibe-printer gateway. (Held/PIN release was withdrawn,
+  # plan v1.7 §11 R26; the scanner inbox does not exist in the product.)
+  up vibe-printer
   wait_healthy "Vibe Print gateway" 300 \
-    "The Vibe Print gateway failed to start — docker compose logs vibe-print" \
-    check_container_healthy vibe-print
+    "The Vibe Print gateway failed to start — docker compose logs vibe-printer" \
+    check_container_healthy vibe-printer
 fi
 if module_selected scan; then
   up gb-pg gb-redis gb-mqtt gvmd ospd-openvas gsa
   wait_healthy "Greenbone (gvmd + web UI)" 900 \
     "Greenbone did not come healthy — a major version bump can force a multi-hour feed resync; logs: docker compose logs gvmd gsa" \
     check_container_healthy gsa
+fi
+
+# The built-in backup was stopped with the rest of the stack; bring it back
+# (same Vibe Vault detection install.sh uses).
+if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'vibe-vault'; then
+  install -d -m 0700 "${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/pgdump"
+  compose_cmd --profile no-vault up -d sentinel-pgdump sentinel-backup
 fi
 
 # Config-only module: re-render after every upgrade.
