@@ -12,6 +12,9 @@
 #                             (migration 0001) then holds by grant as well as
 #                             by trigger — an application that connects as the
 #                             owner could drop the trigger.
+# Matches Vibe-Sentinel migration 0005_app_role_grants.sql: it grants only if
+# sentinel_app already exists when it runs (it never re-runs), so
+# ensure_app_db_role MUST run before the first migration.
 # shellcheck shell=bash
 
 # Host directory for generated reports and evidence, mounted at
@@ -23,6 +26,12 @@ ensure_app_data_dirs() {
   for d in "$base" "$base/reports" "$base/evidence"; do
     install -d -m 0750 -o 10001 -g 10001 "$d"
   done
+  # sentinel-api bind-mounts the preflight risk register read-only. It exists
+  # only when a risk was recorded; without it Docker would create a DIRECTORY
+  # at that path. It must also be readable by uid 10001 - it lists preflight
+  # findings (e.g. the Falco privileged fallback), no credentials.
+  [ -f "$SENTINEL_RISKS" ] || printf '{"risks":[]}\n' >"$SENTINEL_RISKS"
+  chmod 0644 "$SENTINEL_RISKS"
 }
 
 _env_value() { grep -m1 "^$1=" "$SENTINEL_ENV_FILE" | cut -d= -f2-; }

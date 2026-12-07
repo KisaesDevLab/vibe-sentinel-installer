@@ -92,7 +92,7 @@ record_risk() { # id title detail
      --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
      '.risks += [{id:$id, title:$title, detail:$detail, recorded_at:$at}]' \
      "$SENTINEL_RISKS" >"$tmp" && mv "$tmp" "$SENTINEL_RISKS"
-  chmod 600 "$SENTINEL_RISKS"
+  chmod 0644 "$SENTINEL_RISKS"   # read by sentinel-api (uid 10001); no credentials in it
   log_warn "Risk item recorded: $1 — $2"
 }
 

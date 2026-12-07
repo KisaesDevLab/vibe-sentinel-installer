@@ -98,9 +98,9 @@ cf_ensure_tunnel() { # name -> echoes tunnel id; stores credentials secret
       "Check the API token has Cloudflare Tunnel:Edit. Response: $(printf '%s' "$resp" | jq -c '.errors')"
     id="$(printf '%s' "$resp" | jq -r '.result.id')"
     ( umask 077; printf '%s' "$secret" >"$SECRETS_DIR/tunnel_secret" )
-    log_ok "Tunnel created: $name ($id)"
+    log_ok "Tunnel created: $name ($id)" >&2
   else
-    log_ok "Tunnel already exists: $name ($id)"
+    log_ok "Tunnel already exists: $name ($id)" >&2
   fi
   # Token for cloudflared. Checked before it is written: an error response's
   # `.result` is null, which used to land in the secret as the literal "null".
@@ -124,7 +124,7 @@ cf_configure_tunnel_ingress() { # tunnel-id vaultwarden-mode
   body="$(jq -n --arg d "$domain" --arg vw "$vw_mode" '{
     config: { ingress: (
       [
-        {hostname:("sentinel." + $d),  service:"http://sentinel-web:8080"},
+        {hostname:("sentinel." + $d),  service:"http://sentinel-web:80"},
         {hostname:("wazuh." + $d),     service:"https://wazuh-dashboard:5601", originRequest:{noTLSVerify:true}},
         {hostname:("nb." + $d),        service:"http://netbird-management:80",  originRequest:{http2Origin:true}},
         {hostname:("nb-signal." + $d), service:"http://netbird-signal:80",      originRequest:{http2Origin:true}},

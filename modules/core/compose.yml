@@ -118,7 +118,6 @@ services:
       INGEST_TOKEN: ${INGEST_TOKEN}
       SENTINEL_DATA_KEY: ${SENTINEL_DATA_KEY}
       SENTINEL_DOMAIN: ${SENTINEL_DOMAIN}
-      SENTINEL_HOSTNAME: sentinel.${SENTINEL_DOMAIN}
       # Behind cloudflared the client address arrives in X-Forwarded-For.
       TRUST_PROXY: "true"
       # vibe-auth-json-v1 transport: one JSON line per sign-in event, read on
@@ -261,7 +260,8 @@ services:
       OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
       # Read only by the healthcheck below. The indexer itself takes its admin
       # password from opensearch-security/internal_users.yml, which this module
-      # does not yet render (see QUESTIONS / release-readiness notes).
+      # does not yet render, and no TLS certificates are mounted either - see
+      # wazuh-docker single-node: certs + opensearch.yml + internal_users.yml.
       INDEXER_PASSWORD: ${INDEXER_PASSWORD}
     ulimits:
       memlock:

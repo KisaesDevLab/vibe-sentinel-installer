@@ -7,7 +7,8 @@
 #
 # Flow: parse args → require root → host preflight → wizard (or config file)
 # → credential preflight (Cloudflare scopes, SMTP, DNS, Vibe Auth reachability)
-# → secrets + .env(600) → merged compose → Cloudflare provisioning → §2.6
+# → image-pin check → secrets → Cloudflare provisioning (tunnel token) →
+# .env(600) + merged compose → DB role/migrations/seed → §2.6
 # first-boot ordering with a health gate on every step. A failed gate halts
 # with the step name and remediation text; the installer never leaves a
 # half-built stack silently.
