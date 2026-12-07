@@ -207,7 +207,8 @@ wazuh_fetch_sentinel_pack() { # dest-dir
 # else at or above the threshold" is three blocks; the third excludes what the
 # first two already send, so nothing is delivered twice.
 #  - group sentinel: every SENT-* rule in rules/*.xml (100010-100199)
-#  - rule 510-512: Wazuh's rootcheck rules, which ARE SENT-H-006 (level 7)
+#  - rule 510: Wazuh's rootcheck anomaly, which IS SENT-H-006 (level 7); its
+#    stock children 511 (level 0) and 512 (Windows audit) are not anomalies
 #  - level >= WAZUH_ALERT_LEVEL (wizard .wazuh.alert_level, default 10): the
 #    plan's "alert-level events (level >= configurable threshold)", §5 Phase 2
 _wz_integration_block() { # alert-level
@@ -227,7 +228,7 @@ _wz_integration_block() { # alert-level
   <integration>
     <name>custom-sentinel</name>
     <hook_url>$hook</hook_url>
-    <rule_id>510,511,512</rule_id>
+    <rule_id>510</rule_id>
     <alert_format>json</alert_format>
   </integration>
   <integration>
@@ -235,7 +236,7 @@ _wz_integration_block() { # alert-level
     <hook_url>$hook</hook_url>
     <level>$1</level>
     <alert_format>json</alert_format>
-    <options>{"exclude_groups": ["sentinel"], "exclude_rule_ids": ["510", "511", "512"]}</options>
+    <options>{"exclude_groups": ["sentinel"], "exclude_rule_ids": ["510"]}</options>
   </integration>
 </ossec_config>
 EOF

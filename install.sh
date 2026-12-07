@@ -235,6 +235,7 @@ fi
 # Postgres/Redis → certs wildcard → Sentinel API/web → Wazuh indexer →
 # manager → dashboard → ntfy → CrowdSec → Falco → mesh → keys → pulse →
 # print → scan. (No identity step: Vibe Auth is already up — Decision 27.)
+# ntfy is already running: provision_ntfy_publisher started it above.
 # ---------------------------------------------------------------------------
 up() { compose_cmd up -d --no-deps "$@"; }
 
