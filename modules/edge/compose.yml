@@ -1,6 +1,8 @@
 # modules/edge/compose.yml — CrowdSec + local bouncers.
-# LAPI on loopback 8080 (§2.6). Docker socket READ-ONLY for container log
-# acquisition. The Cloudflare bouncer is NOT a container: it is the current
+# LAPI on loopback 8080 (§2.6). No Docker socket: acquisition here is host
+# log files under /var/log (the linux/sshd collections), and even a read-only
+# socket is root-equivalent on the host. Add it back only together with a
+# docker acquisition config that actually uses it. The Cloudflare bouncer is NOT a container: it is the current
 # Workers-based bouncer, deployed into the firm's Cloudflare account via the
 # API by cloudflare-worker-bouncer.sh (Decision R22) — see NOTES.md.
 
@@ -28,7 +30,6 @@ services:
       - crowdsec-config:/etc/crowdsec
       - crowdsec-data:/var/lib/crowdsec/data
       - /var/log:/var/log/host:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro   # log acquisition, read-only
     networks: [sentinel]
     healthcheck:
       test: ["CMD", "cscli", "lapi", "status"]

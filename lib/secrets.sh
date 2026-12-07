@@ -48,14 +48,52 @@ ensure_secret_file() { # name generator-command...
   printf '%s' "$f"
 }
 
-secret_value() { cat "$SECRETS_DIR/$1"; }
+# Fails loudly on a missing or empty secret. It is called inside
+# `echo "KEY=$(secret_value x)"`, where a bare cat would quietly render an empty
+# value - and the API refuses to boot in production on an empty SESSION_SECRET,
+# INGEST_TOKEN or SENTINEL_DATA_KEY, which an upgrade only finds out after the
+# stack has been stopped.
+secret_value() {
+  if [ ! -s "$SECRETS_DIR/$1" ]; then
+    die "Secret '$1' is missing or empty in $SECRETS_DIR." \
+      "Re-run the installer (it generates missing secrets and never rotates existing ones). If this host was restored from backup, restore $SECRETS_DIR as well."
+  fi
+  cat "$SECRETS_DIR/$1"
+}
+
+# 32 random bytes, base64 - the exact shape the API's AES-256-GCM field
+# encryption demands of SENTINEL_DATA_KEY.
+gen_data_key() { openssl rand -base64 32 | tr -d '\n'; }
+
 
 generate_core_secrets() {
   ensure_secret_file pg_password             openssl rand -hex 24 >/dev/null
   ensure_secret_file wazuh_api_password      openssl rand -base64 18 >/dev/null
   ensure_secret_file wazuh_enrollment_pw     openssl rand -hex 16 >/dev/null
   ensure_secret_file restic_password         openssl rand -hex 24 >/dev/null
-  ensure_secret_file sentinel_api_secret     openssl rand -hex 32 >/dev/null
+  # Sentinel API (production refuses to start without all three; see
+  # Vibe-Sentinel apps/api/src/config.ts). Generated once and NEVER rotated by a
+  # re-run or upgrade:
+  #   session_secret     signs the session cookie (rotating signs everyone out)
+  #   ingest_token       shared by every ingest sender (falcosidekick, Wazuh,
+  #                      Kuma, print); rotating cuts every one of them off
+  #   sentinel_data_key  AES-256-GCM key for field-level encryption (EIN, TOTP
+  #                      secrets). Rotating it makes that data unreadable - it
+  #                      is backed up with /etc/vibe-sentinel, keep it that way.
+  ensure_secret_file session_secret          openssl rand -hex 32 >/dev/null
+  ensure_secret_file ingest_token            openssl rand -hex 32 >/dev/null
+  ensure_secret_file sentinel_data_key       gen_data_key >/dev/null
+  local key_bytes
+  key_bytes="$(base64 -d <"$SECRETS_DIR/sentinel_data_key" 2>/dev/null | wc -c | tr -d ' ')"
+  [ "$key_bytes" = "32" ] || die "SENTINEL_DATA_KEY in $SECRETS_DIR/sentinel_data_key is not base64 of 32 bytes (got $key_bytes bytes)." \
+    "Do NOT regenerate it if this install has ever run: encrypted EIN and TOTP data depend on it. Restore the original file from backup; only on a brand-new install is it safe to delete it and re-run."
+  # The application's own Postgres login (sentinel_app): non-superuser, DML
+  # only, audit_log INSERT/SELECT only. The owner (POSTGRES_USER) runs
+  # migrations and nothing else.
+  ensure_secret_file app_db_password         openssl rand -hex 24 >/dev/null
+  # Wazuh indexer (OpenSearch) admin password, separate from the Wazuh API
+  # password it used to share.
+  ensure_secret_file wazuh_indexer_password  openssl rand -hex 24 >/dev/null
   # Vibe Print's ONLY credential: one shared bearer secret gating /admin and
   # every /v1 call. There is no user model behind it and the gateway refuses
   # to boot when it is empty. Generated once and reused on every re-run -
@@ -114,9 +152,24 @@ env_keep() { # KEY [default] -> current value from the existing .env, or default
   if [ -n "$v" ]; then printf '%s' "$v"; else printf '%s' "${2:-}"; fi
 }
 
+# smtp(s)://user:pass@host:port for the app's SMTP_URL, with user and password
+# percent-encoded. Values reach jq through the environment, not argv.
+smtp_url() { # host port user (password read from the smtp_password secret)
+  local host="$1" port="$2" user="$3" pass scheme auth=""
+  [ -n "$host" ] || return 0
+  pass="$(cat "$SECRETS_DIR/smtp_password" 2>/dev/null || true)"
+  scheme=smtp; [ "$port" = "465" ] && scheme=smtps
+  if [ -n "$user" ]; then
+    auth="$(V="$user" jq -rn 'env.V|@uri')"
+    [ -n "$pass" ] && auth="$auth:$(V="$pass" jq -rn 'env.V|@uri')"
+    auth="$auth@"
+  fi
+  printf '%s://%s%s:%s' "$scheme" "$auth" "$host" "$port"
+}
+
 write_env_file() {
   mkdir -p "$SENTINEL_ETC"
-  local domain mesh_bind smtp_host smtp_port smtp_user smtp_from vw_mode vw_domain vibe_auth_url
+  local domain mesh_bind smtp_host smtp_port smtp_user smtp_from vw_mode vw_domain vibe_auth_url old_umask
   domain="$(config_get '.firm.domain')"
   vibe_auth_url="$(config_get '.identity.vibe_auth_url')"
   vibe_auth_url="${vibe_auth_url%/}"
@@ -130,6 +183,17 @@ write_env_file() {
   # what differs is how the hostname is published (tunnel vs mesh-only DNS).
   vw_domain="https://vault.${domain}"
 
+  # secret_value runs inside $(...) below, where its die cannot stop the
+  # writer - so every secret the file needs is checked here first.
+  local s
+  for s in pg_password app_db_password wazuh_api_password wazuh_enrollment_pw            wazuh_indexer_password session_secret ingest_token sentinel_data_key            restic_password vibe_print_secret            greenbone_db_password greenbone_admin_password; do
+    secret_value "$s" >/dev/null
+  done
+
+  # The file holds every credential: create it 600 from the first byte.
+  old_umask="$(umask)"
+  umask 077
+  rm -f "$SENTINEL_ENV_FILE.tmp"
   {
     echo "# Generated by vibe-sentinel-installer $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "# chmod 600 — FIM-monitored (SENT-H-001). Do not hand-edit; re-run the wizard."
@@ -142,6 +206,8 @@ write_env_file() {
     echo "# --- Postgres (single instance; databases sentinel/vaultwarden) ---"
     echo "POSTGRES_USER=sentinel"
     echo "POSTGRES_PASSWORD=$(secret_value pg_password)"
+    echo "# sentinel-api and sentinel-worker connect as this non-superuser role."
+    echo "SENTINEL_APP_DB_PASSWORD=$(secret_value app_db_password)"
     echo ""
     echo "# --- Identity (Decision 27: Vibe Auth owns the one Authentik; Sentinel deploys none) ---"
     echo "VIBE_AUTH_URL=$vibe_auth_url"
@@ -150,7 +216,8 @@ write_env_file() {
     # read this file with grep and need the finished value.
     echo "IDENTITY_ISSUER_BASE=${vibe_auth_url}/auth"
     echo "AUTHENTIK_API_URL=${vibe_auth_url}/auth"
-    echo "AUTHENTIK_API_TOKEN=$(secret_value authentik_api_token)"
+    # Optional: empty means "not configured".
+    echo "AUTHENTIK_API_TOKEN=$(cat "$SECRETS_DIR/authentik_api_token" 2>/dev/null || true)"
     echo "# Written by the Appliance console (identity.sh register) or by hand — see Vibe-Sentinel docs/sso.md"
     echo "VIBE_AUTH_MODE=$(env_keep VIBE_AUTH_MODE)"
     echo "VIBE_OIDC_ISSUER=$(env_keep VIBE_OIDC_ISSUER)"
@@ -165,14 +232,24 @@ write_env_file() {
     echo "SMTP_PORT=$smtp_port"
     echo "SMTP_USERNAME=$smtp_user"
     echo "SMTP_FROM=$smtp_from"
+    echo "# The Sentinel app reads one URL (Vaultwarden reads the parts above)."
+    echo "SMTP_URL=$(smtp_url "$smtp_host" "$smtp_port" "$smtp_user")"
+    echo "ALERT_EMAIL_TO=$(config_get '.notifications.alert_email_to' "$(config_get '.firm.qi_email')")"
     echo ""
     echo "# --- Wazuh ---"
+    echo "WAZUH_API_USER=wazuh-wui"
     echo "WAZUH_API_PASSWORD=$(secret_value wazuh_api_password)"
     echo "WAZUH_ENROLLMENT_PASSWORD=$(secret_value wazuh_enrollment_pw)"
+    echo "INDEXER_PASSWORD=$(secret_value wazuh_indexer_password)"
     echo ""
-    echo "# --- Sentinel app ---"
-    echo "SENTINEL_API_SECRET=$(secret_value sentinel_api_secret)"
+    echo "# --- Sentinel app (the API refuses to start in production without these) ---"
+    echo "SESSION_SECRET=$(secret_value session_secret)"
+    echo "INGEST_TOKEN=$(secret_value ingest_token)"
+    echo "SENTINEL_DATA_KEY=$(secret_value sentinel_data_key)"
     echo "SENTINEL_AI_MODE=$(config_get '.modules.ai.mode' 'local')"
+    echo ""
+    echo "# --- Cloudflare Tunnel connector (empty until install.sh provisions the tunnel) ---"
+    echo "TUNNEL_TOKEN=$(cat "$SECRETS_DIR/tunnel_token" 2>/dev/null || true)"
     echo ""
     echo "# --- Vaultwarden (keys module) ---"
     echo "VAULTWARDEN_MODE=$vw_mode"
@@ -208,9 +285,10 @@ write_env_file() {
     echo "# --- Image pins from versions/manifest.json (digest-pinned once Phase 0 pins land) ---"
     emit_image_env
   } >"$SENTINEL_ENV_FILE.tmp"
+  umask "$old_umask"
+  chmod 600 "$SENTINEL_ENV_FILE.tmp"
   mv "$SENTINEL_ENV_FILE.tmp" "$SENTINEL_ENV_FILE"
   chown root:root "$SENTINEL_ENV_FILE"
-  chmod 600 "$SENTINEL_ENV_FILE"
   log_ok ".env written to $SENTINEL_ENV_FILE (mode 600)"
 }
 
