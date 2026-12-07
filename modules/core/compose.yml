@@ -116,6 +116,9 @@ services:
   sentinel-api:
     image: ${IMG_SENTINEL_API}
     restart: unless-stopped
+    # The images run unprivileged and need a writable /tmp.
+    tmpfs:
+      - /tmp
     environment:
       <<: &sentinel-common-env
         NODE_ENV: production
@@ -202,6 +205,9 @@ services:
   sentinel-worker:
     image: ${IMG_SENTINEL_WORKER}
     restart: unless-stopped
+    # The images run unprivileged and need a writable /tmp.
+    tmpfs:
+      - /tmp
     # The shared settings plus the worker's own. The worker has its own config
     # (apps/worker/src/config.ts) and never reads the session secret, the
     # field-encryption key or the OIDC client secret, so it is not given them.
@@ -222,11 +228,15 @@ services:
   sentinel-web:
     image: ${IMG_SENTINEL_WEB}
     restart: unless-stopped
-    # nginx listens on :80 and proxies /api/ and /auth/ to sentinel-api:4600
-    # (Vibe-Sentinel deploy/nginx.conf); the tunnel routes sentinel.<domain> here.
+    # The images run unprivileged and need a writable /tmp.
+    tmpfs:
+      - /tmp
+    # Unprivileged nginx (uid 101) listens on :8080 and proxies /api/ and /auth/
+    # to sentinel-api:4600 (Vibe-Sentinel deploy/nginx.conf, Dockerfile.web);
+    # the tunnel routes sentinel.<domain> to sentinel-web:8080.
     networks: [sentinel]
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 10

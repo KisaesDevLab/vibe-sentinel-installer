@@ -270,7 +270,7 @@ wait_healthy "Sentinel API" 300 \
   "sentinel-api failed its /api/healthz. In production it refuses to start without SESSION_SECRET, INGEST_TOKEN and SENTINEL_DATA_KEY; logs: docker compose logs sentinel-api" \
   check_container_healthy sentinel-api
 wait_healthy "Sentinel web (nginx)" 120 \
-  "sentinel-web did not answer on :80 — docker compose logs sentinel-web" \
+  "sentinel-web did not answer on :8080 — docker compose logs sentinel-web" \
   check_container_healthy sentinel-web
 
 # 3b. Cloudflare Tunnel connector: publishes sentinel.<domain> and the other

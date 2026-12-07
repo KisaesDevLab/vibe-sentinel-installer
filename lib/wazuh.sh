@@ -30,7 +30,7 @@ WAZUH_DIR="${WAZUH_DIR:-$SENTINEL_ETC/wazuh}"
 # Numeric ids inside the pinned 4.9 images (verified against the images; a
 # Wazuh upgrade that changes them must change these).
 WAZUH_GID=999          # group wazuh in wazuh/wazuh-manager
-WAZUH_INDEXER_UID=1000 # wazuh-indexer in wazuh/wazuh-indexer
+WAZUH_INDEXER_UID=1000 # wazuh-indexer in wazuh/wazuh-indexer (runs as 1000, gid 0 or 1000)
 WAZUH_DASHBOARD_UID=1000 # wazuh-dashboard in wazuh/wazuh-dashboard
 WAZUH_CERT_DAYS=3650
 # Subject DNs. opensearch.yml (modules/core/wazuh/indexer) lists the admin and
@@ -99,13 +99,13 @@ _wz_hash() { # env-var-name-holding-password
 
 wazuh_render_indexer() {
   local d="$WAZUH_DIR/indexer" ca="$WAZUH_DIR/ca" u="$WAZUH_INDEXER_UID"
-  install -d -m 0750 -o root -g "$u" "$d" "$d/certs"
-  _wz_put "$INSTALLER_ROOT/modules/core/wazuh/indexer/opensearch.yml" "$d/opensearch.yml" root "$u" 0640
-  _wz_put "$ca/root-ca.pem"            "$d/certs/root-ca.pem"           root "$u" 0640
-  _wz_put "$ca/wazuh-indexer.pem"      "$d/certs/wazuh-indexer.pem"     root "$u" 0640
-  _wz_put "$ca/wazuh-indexer-key.pem"  "$d/certs/wazuh-indexer.key"     root "$u" 0640
-  _wz_put "$ca/admin.pem"              "$d/certs/admin.pem"             root "$u" 0640
-  _wz_put "$ca/admin-key.pem"          "$d/certs/admin-key.pem"         root "$u" 0640
+  install -d -m 0750 -o "$u" -g "$u" "$d" "$d/certs"
+  _wz_put "$INSTALLER_ROOT/modules/core/wazuh/indexer/opensearch.yml" "$d/opensearch.yml" "$u" "$u" 0640
+  _wz_put "$ca/root-ca.pem"            "$d/certs/root-ca.pem"           "$u" "$u" 0640
+  _wz_put "$ca/wazuh-indexer.pem"      "$d/certs/wazuh-indexer.pem"     "$u" "$u" 0640
+  _wz_put "$ca/wazuh-indexer-key.pem"  "$d/certs/wazuh-indexer.key"     "$u" "$u" 0640
+  _wz_put "$ca/admin.pem"              "$d/certs/admin.pem"             "$u" "$u" 0640
+  _wz_put "$ca/admin-key.pem"          "$d/certs/admin-key.pem"         "$u" "$u" 0640
 
   # Rendered when missing, or when a password it was rendered from changed.
   # Only admin (Sentinel, Filebeat, the manager) and kibanaserver (the
@@ -144,7 +144,7 @@ EOF
     mv "$d/internal_users.yml.tmp" "$d/internal_users.yml"
     printf '%s\n' "$stamp" >"$stamp_file"; chmod 600 "$stamp_file"
   fi
-  chown root:"$u" "$d/internal_users.yml"; chmod 0640 "$d/internal_users.yml"
+  chown "$u":"$u" "$d/internal_users.yml"; chmod 0640 "$d/internal_users.yml"
 }
 
 # Re-apply internal_users.yml to a running indexer. First boot needs no help
@@ -169,11 +169,11 @@ wazuh_apply_security() {
 # ---------------------------------------------------------------------------
 wazuh_render_dashboard() {
   local d="$WAZUH_DIR/dashboard" ca="$WAZUH_DIR/ca" u="$WAZUH_DASHBOARD_UID"
-  install -d -m 0750 -o root -g "$u" "$d" "$d/certs"
-  _wz_put "$INSTALLER_ROOT/modules/core/wazuh/dashboard/opensearch_dashboards.yml" "$d/opensearch_dashboards.yml" root "$u" 0640
-  _wz_put "$ca/root-ca.pem"              "$d/certs/root-ca.pem"              root "$u" 0640
-  _wz_put "$ca/wazuh-dashboard.pem"      "$d/certs/wazuh-dashboard.pem"      root "$u" 0640
-  _wz_put "$ca/wazuh-dashboard-key.pem"  "$d/certs/wazuh-dashboard-key.pem"  root "$u" 0640
+  install -d -m 0750 -o "$u" -g "$u" "$d" "$d/certs"
+  _wz_put "$INSTALLER_ROOT/modules/core/wazuh/dashboard/opensearch_dashboards.yml" "$d/opensearch_dashboards.yml" "$u" "$u" 0640
+  _wz_put "$ca/root-ca.pem"              "$d/certs/root-ca.pem"              "$u" "$u" 0640
+  _wz_put "$ca/wazuh-dashboard.pem"      "$d/certs/wazuh-dashboard.pem"      "$u" "$u" 0640
+  _wz_put "$ca/wazuh-dashboard-key.pem"  "$d/certs/wazuh-dashboard-key.pem"  "$u" "$u" 0640
 }
 
 # ---------------------------------------------------------------------------

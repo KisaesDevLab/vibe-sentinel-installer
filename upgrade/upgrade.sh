@@ -378,7 +378,7 @@ wait_healthy "Sentinel API" 420 \
   "sentinel-api failed its /api/healthz after the upgrade; logs: docker compose logs sentinel-api" \
   check_container_healthy sentinel-api
 wait_healthy "Sentinel web (nginx)" 120 \
-  "sentinel-web did not answer on :80 — docker compose logs sentinel-web" \
+  "sentinel-web did not answer on :8080 — docker compose logs sentinel-web" \
   check_container_healthy sentinel-web
 up cloudflared
 wait_healthy "Cloudflare Tunnel connector" 60 \

@@ -124,7 +124,7 @@ cf_configure_tunnel_ingress() { # tunnel-id vaultwarden-mode
   body="$(jq -n --arg d "$domain" --arg vw "$vw_mode" '{
     config: { ingress: (
       [
-        {hostname:("sentinel." + $d),  service:"http://sentinel-web:80"},
+        {hostname:("sentinel." + $d),  service:"http://sentinel-web:8080"},
         {hostname:("wazuh." + $d),     service:"https://wazuh-dashboard:5601", originRequest:{noTLSVerify:true}},
         {hostname:("nb." + $d),        service:"http://netbird-management:80",  originRequest:{http2Origin:true}},
         {hostname:("nb-signal." + $d), service:"http://netbird-signal:80",      originRequest:{http2Origin:true}},
