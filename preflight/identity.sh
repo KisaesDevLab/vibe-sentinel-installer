@@ -14,11 +14,15 @@
 _idp_http_code() { # url [bearer-token] -> prints HTTP status code ("000" on no answer)
   local url="$1" token="${2:-}"
   local args=(-sS --max-time 15 -o /dev/null -w '%{http_code}' -H "Accept: application/json")
-  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
   # curl prints the code even when the connection fails (000); only an empty
-  # capture (curl missing or killed) needs the fallback.
+  # capture (curl missing or killed) needs the fallback. A token goes in via a
+  # process-substitution header file, never argv.
   local code
-  code="$(curl "${args[@]}" "$url" 2>/dev/null)" || true
+  if [ -n "$token" ]; then
+    code="$(curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$token") "$url" 2>/dev/null)" || true
+  else
+    code="$(curl "${args[@]}" "$url" 2>/dev/null)" || true
+  fi
   printf '%s' "${code:-000}"
 }
 

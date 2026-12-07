@@ -13,9 +13,9 @@ if [ -f "$SENTINEL_ETC/secrets/cf_api_token" ]; then
   TOKEN="$(cat "$SENTINEL_ETC/secrets/cf_api_token")"
   DOMAIN="$(jq -r '.firm.domain' "$SENTINEL_ETC/config.json" 2>/dev/null || true)"
   if [ -n "${DOMAIN:-}" ]; then
-    ACCOUNT_ID="$(curl -sS -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4/zones?name=$DOMAIN" | jq -r '.result[0].account.id // empty')"
+    ACCOUNT_ID="$(curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") "https://api.cloudflare.com/client/v4/zones?name=$DOMAIN" | jq -r '.result[0].account.id // empty')"
     [ -n "$ACCOUNT_ID" ] && curl -sS -X DELETE \
-      -H "Authorization: Bearer $TOKEN" \
+      -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
       "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/workers/scripts/crowdsec-bouncer-sentinel" >/dev/null || true
   fi
 fi

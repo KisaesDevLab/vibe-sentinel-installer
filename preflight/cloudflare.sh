@@ -8,10 +8,11 @@
 
 _cfp_call() { # METHOD path [body] — uses CFP_TOKEN
   local method="$1" path="$2" body="${3:-}"
+  # Token via a process-substitution header file, not argv (visible in `ps`).
   local args=(-sS --max-time 20 -X "$method" "https://api.cloudflare.com/client/v4$path"
-              -H "Authorization: Bearer $CFP_TOKEN" -H "Content-Type: application/json")
+              -H "Content-Type: application/json")
   [ -n "$body" ] && args+=(--data "$body")
-  curl "${args[@]}" 2>/dev/null
+  curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$CFP_TOKEN") 2>/dev/null
 }
 
 _cfp_success() { jq -e '.success == true' >/dev/null 2>&1; }

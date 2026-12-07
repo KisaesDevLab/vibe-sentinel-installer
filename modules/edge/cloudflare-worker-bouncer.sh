@@ -14,8 +14,8 @@ INSTALLER_ROOT="${INSTALLER_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." &&
 CF_API="https://api.cloudflare.com/client/v4"
 TOKEN="$(cat "$SENTINEL_ETC/secrets/cf_api_token")"
 DOMAIN="$(jq -r '.firm.domain' "$SENTINEL_ETC/config.json")"
-ACCOUNT_ID="$(curl -sS -H "Authorization: Bearer $TOKEN" "$CF_API/zones?name=$DOMAIN" | jq -r '.result[0].account.id')"
-ZONE_ID="$(curl -sS -H "Authorization: Bearer $TOKEN" "$CF_API/zones?name=$DOMAIN" | jq -r '.result[0].id')"
+ACCOUNT_ID="$(curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") "$CF_API/zones?name=$DOMAIN" | jq -r '.result[0].account.id')"
+ZONE_ID="$(curl -sS -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") "$CF_API/zones?name=$DOMAIN" | jq -r '.result[0].id')"
 
 # Register a bouncer API key with the local CrowdSec LAPI for the Worker.
 BOUNCER_KEY="$(docker compose -f "$SENTINEL_ETC/compose.yml" --env-file "$SENTINEL_ETC/.env" \
@@ -40,7 +40,7 @@ WORKER_JS='export default { async fetch(req, env) {
 
 echo "[edge] uploading Worker '$WORKER_NAME' to account $ACCOUNT_ID"
 curl -sS -X PUT "$CF_API/accounts/$ACCOUNT_ID/workers/scripts/$WORKER_NAME" \
-  -H "Authorization: Bearer $TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
   -H "Content-Type: application/javascript" \
   --data "$WORKER_JS" | jq -e '.success' >/dev/null \
   || { echo "[edge] Worker upload failed — the token may lack Workers Scripts:Edit (see NOTES.md)"; exit 1; }
@@ -48,7 +48,7 @@ curl -sS -X PUT "$CF_API/accounts/$ACCOUNT_ID/workers/scripts/$WORKER_NAME" \
 # Route every tunnel-published hostname through the Worker.
 for host in "sentinel.$DOMAIN" "nb.$DOMAIN" "nb-signal.$DOMAIN" "vault.$DOMAIN"; do
   curl -sS -X POST "$CF_API/zones/$ZONE_ID/workers/routes" \
-    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") -H "Content-Type: application/json" \
     --data "{\"pattern\":\"$host/*\",\"script\":\"$WORKER_NAME\"}" >/dev/null || true
 done
 echo "[edge] Workers-based Cloudflare bouncer deployed (routes on machine-facing + dashboard hostnames)"
