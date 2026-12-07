@@ -101,61 +101,101 @@ EOF
 # ---------------------------------------------------------------------------
 # Data export — BEFORE anything is removed
 # ---------------------------------------------------------------------------
+# Every export problem is counted; export_data refuses to return success with
+# any of them, so nothing below the export ever deletes data that did not make
+# it out. (`--yes` skips the final question, never this check.)
+EXPORT_FAILURES=0
+export_fail() { log_err "  $*"; EXPORT_FAILURES=$((EXPORT_FAILURES + 1)); }
+
+dc() { docker compose -f "$SENTINEL_COMPOSE" --env-file "$SENTINEL_ENV_FILE" "$@"; }
+
+# Archiving image: the deployment's own Postgres image (busybox tar/gzip, and
+# digest-pinned whenever the manifest is), rather than an unpinned alpine:3.
+ARCHIVE_IMAGE="$(grep -m1 '^IMG_POSTGRES=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+ARCHIVE_IMAGE="${ARCHIVE_IMAGE:-alpine:3.20}"
+
 export_data() {
   local stamp target user
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   target="${EXPORT_DIR:-$DATA_DIR/exports/$stamp}"
-  mkdir -p "$target"
+  # An export anywhere else under the data dir would be destroyed by --purge.
+  case "$target/" in
+    "$DATA_DIR/exports/"*) : ;;
+    "$DATA_DIR/"*) die "--export-dir $target is inside $DATA_DIR, which this uninstall removes." \
+                     "Use a path outside $DATA_DIR (ideally removable or encrypted media), or omit --export-dir to use $DATA_DIR/exports/<timestamp>, which is kept." ;;
+  esac
+  ( umask 077; mkdir -p "$target" )
   chmod 700 "$target"
 
   log "Exporting to $target"
   log "This can take a while and needs room for the whole event store — check free space now if you are exporting to the same disk."
 
-  user="$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2 || echo sentinel)"
+  user="$(grep -m1 '^POSTGRES_USER=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2 || true)"
+  user="${user:-sentinel}"
 
   # --- 1. Every database on the shared instance --------------------------
   # sentinel holds the compliance record; vaultwarden holds the vault.
   # authentik and vibe_print exist only on hosts installed before Decision 27
   # (identity moved to Vibe Auth) and 2026-08-28 (print moved to SQLite); they
   # are dumped when present so no older install loses data on the way out.
+  # Inside the container psql/pg_dump use the local socket, which the official
+  # image trusts — so no password is passed at all.
   mkdir -p "$target/postgres"
-  local cid
-  cid="$(docker compose -f "$SENTINEL_COMPOSE" --env-file "$SENTINEL_ENV_FILE" ps -q sentinel-db 2>/dev/null | head -n1)"
+  local cid dbs db
+  cid="$(dc ps -q sentinel-db 2>/dev/null | head -n1)"
+  if [ -z "$cid" ]; then
+    log_warn "  sentinel-db is not running — starting it just for the export."
+    dc up -d --no-deps sentinel-db >/dev/null 2>&1 || true
+    cid="$(dc ps -q sentinel-db 2>/dev/null | head -n1)"
+  fi
   if [ -n "$cid" ]; then
+    for _ in $(seq 1 36); do
+      docker exec "$cid" pg_isready -U "$user" -q >/dev/null 2>&1 && break
+      sleep 5
+    done
+  fi
+  if [ -z "$cid" ] || ! docker exec "$cid" pg_isready -U "$user" -q >/dev/null 2>&1; then
+    export_fail "sentinel-db is not running and could not be started — the databases cannot be exported."
+  else
+    dbs="$(docker exec "$cid" psql -U "$user" -d postgres -Atc 'SELECT datname FROM pg_database' 2>/dev/null | tr -d '\r')" \
+      || export_fail "could not list databases on sentinel-db"
     for db in sentinel vaultwarden authentik vibe_print; do
-      if docker exec -e PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' "$SENTINEL_ENV_FILE" | cut -d= -f2-)" \
-           "$cid" pg_dump -U "$user" -Fc -d "$db" >"$target/postgres/$db.dump" 2>/dev/null; then
+      if ! printf '%s\n' "$dbs" | grep -qx "$db"; then
+        case "$db" in
+          sentinel)    export_fail "database 'sentinel' (the compliance record) does not exist on sentinel-db" ;;
+          vaultwarden) log_warn "  database vaultwarden does not exist — nothing to export" ;;
+          *)           : ;;  # legacy databases: absent on current installs
+        esac
+        continue
+      fi
+      if docker exec "$cid" pg_dump -U "$user" -Fc -d "$db" >"$target/postgres/$db.dump" \
+         && [ -s "$target/postgres/$db.dump" ]; then
         log_ok "  pg_dump $db → postgres/$db.dump ($(du -h "$target/postgres/$db.dump" | cut -f1))"
       else
         rm -f "$target/postgres/$db.dump"
-        log_warn "  pg_dump $db failed or the database does not exist (module may not be installed)"
+        export_fail "pg_dump $db failed"
       fi
     done
     # Roles and grants, so a restore into a fresh instance actually works.
-    docker exec -e PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' "$SENTINEL_ENV_FILE" | cut -d= -f2-)" \
-      "$cid" pg_dumpall -U "$user" --globals-only >"$target/postgres/globals.sql" 2>/dev/null \
-      && log_ok "  pg_dumpall --globals-only → postgres/globals.sql" \
-      || log_warn "  pg_dumpall --globals-only failed"
-  else
-    log_warn "  sentinel-db is not running — starting it just for the export."
-    docker compose -f "$SENTINEL_COMPOSE" --env-file "$SENTINEL_ENV_FILE" up -d --no-deps sentinel-db >/dev/null 2>&1 || true
-    sleep 15
-    cid="$(docker compose -f "$SENTINEL_COMPOSE" --env-file "$SENTINEL_ENV_FILE" ps -q sentinel-db 2>/dev/null | head -n1)"
-    [ -n "$cid" ] || log_err "  Could not start sentinel-db. The databases are NOT in this export — the volume tarball below still contains the raw data directory."
+    if docker exec "$cid" pg_dumpall -U "$user" --globals-only >"$target/postgres/globals.sql"; then
+      log_ok "  pg_dumpall --globals-only → postgres/globals.sql"
+    else
+      export_fail "pg_dumpall --globals-only failed"
+    fi
   fi
 
   # --- 2. Every volume, as a tarball -------------------------------------
   mkdir -p "$target/volumes"
-  local vols
+  local vols v
   vols="$(docker volume ls --format '{{.Name}}' | grep '^vibe-sentinel_' || true)"
   if [ -n "$vols" ]; then
     for v in $vols; do
       log "  archiving volume $v"
-      if docker run --rm -v "$v:/src:ro" -v "$target/volumes:/out" alpine:3 \
-           tar czf "/out/${v}.tar.gz" -C /src . >/dev/null 2>&1; then
+      if docker run --rm --entrypoint tar -v "$v:/src:ro" -v "$target/volumes:/out" "$ARCHIVE_IMAGE" \
+           czf "/out/${v}.tar.gz" -C /src . >/dev/null; then
         log_ok "  $v → volumes/${v}.tar.gz ($(du -h "$target/volumes/${v}.tar.gz" | cut -f1))"
       else
-        log_warn "  could not archive $v"
+        export_fail "could not archive volume $v"
       fi
     done
   else
@@ -164,20 +204,25 @@ export_data() {
 
   # --- 3. Host-side state: certs, module config, risk register -----------
   if [ -d "$DATA_DIR" ]; then
-    tar czf "$target/host-data.tar.gz" \
-      --exclude="./exports" --exclude="./restic-repo" \
-      -C "$DATA_DIR" . 2>/dev/null \
-      && log_ok "  $DATA_DIR → host-data.tar.gz" \
-      || log_warn "  could not archive $DATA_DIR"
+    if tar czf "$target/host-data.tar.gz" \
+         --exclude="./exports" --exclude="./restic-repo" \
+         -C "$DATA_DIR" .; then
+      log_ok "  $DATA_DIR → host-data.tar.gz"
+    else
+      export_fail "could not archive $DATA_DIR"
+    fi
   fi
 
   # --- 4. Configuration and secrets, separately and locked down ----------
-  # These are exported because a restore needs them, and they are the reason
-  # the export directory is 700 and worth putting somewhere encrypted.
-  tar czf "$target/etc-vibe-sentinel.tar.gz" -C "$(dirname "$SENTINEL_ETC")" "$(basename "$SENTINEL_ETC")" 2>/dev/null \
-    && chmod 600 "$target/etc-vibe-sentinel.tar.gz" \
-    && log_ok "  $SENTINEL_ETC → etc-vibe-sentinel.tar.gz (mode 600 — contains secrets)" \
-    || log_warn "  could not archive $SENTINEL_ETC"
+  # These are exported because a restore needs them (SENTINEL_DATA_KEY above
+  # all: without it the encrypted EIN/TOTP fields cannot be read), and they are
+  # the reason the export directory is 700 and worth putting somewhere encrypted.
+  if ( umask 077; tar czf "$target/etc-vibe-sentinel.tar.gz" -C "$(dirname "$SENTINEL_ETC")" "$(basename "$SENTINEL_ETC")" ); then
+    chmod 600 "$target/etc-vibe-sentinel.tar.gz"
+    log_ok "  $SENTINEL_ETC → etc-vibe-sentinel.tar.gz (mode 600 — contains secrets)"
+  else
+    export_fail "could not archive $SENTINEL_ETC"
+  fi
 
   # --- 5. A manifest so someone opening this in three years knows what it is
   ( umask 077
@@ -203,6 +248,11 @@ export_data() {
   chmod 600 "$target/EXPORT-MANIFEST.json"
 
   chmod -R go-rwx "$target"
+  EXPORT_PATH="$target"
+  if [ "$EXPORT_FAILURES" -gt 0 ]; then
+    die "The export is INCOMPLETE ($EXPORT_FAILURES problem(s) above). Nothing has been removed." \
+      "Fix the problems listed above and re-run. The partial export is at $target. To remove Sentinel without a complete export you must say so explicitly: --skip-export (typed confirmation)."
+  fi
   hr 2>/dev/null || true
   log_ok "Export complete: $target"
   log    "Total size: $(du -sh "$target" | cut -f1)"
@@ -289,20 +339,15 @@ fi
 # Host state
 # ---------------------------------------------------------------------------
 if [ "$PURGE" -eq 1 ]; then
-  # Keep the export even when it lives under the data dir.
-  if [ -n "$EXPORT_PATH" ] && [ "${EXPORT_PATH#$DATA_DIR}" != "$EXPORT_PATH" ]; then
-    KEEP_TMP="$(mktemp -d)"
-    mv "$EXPORT_PATH" "$KEEP_TMP/" 2>/dev/null || true
-  fi
+  # Everything under the data dir goes EXCEPT exports/ — this export and any
+  # earlier one. Deleting in place, rather than moving the export out and back
+  # (which, when the move failed, used to delete the export along with
+  # everything else).
   rm -rf "$SENTINEL_ETC"
-  rm -rf "$DATA_DIR"
-  if [ -n "${KEEP_TMP:-}" ]; then
-    mkdir -p "$DATA_DIR/exports"
-    mv "$KEEP_TMP"/* "$DATA_DIR/exports/" 2>/dev/null || true
-    rmdir "$KEEP_TMP" 2>/dev/null || true
-    EXPORT_PATH="$DATA_DIR/exports/$(basename "$EXPORT_PATH")"
+  if [ -d "$DATA_DIR" ]; then
+    find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name exports -exec rm -rf {} +
   fi
-  log_ok "Purged $SENTINEL_ETC and $DATA_DIR"
+  log_ok "Purged $SENTINEL_ETC and $DATA_DIR (kept $DATA_DIR/exports)"
 elif [ "$KEEP_DATA" -eq 1 ]; then
   log_ok "Config, secrets, and volumes kept. Re-run install.sh to bring the stack back."
 else

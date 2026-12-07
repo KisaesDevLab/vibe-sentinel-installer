@@ -89,10 +89,11 @@ foreach ($queue in $Queues) {
             Write-Step "  installed"
         }
 
-        # Comment carries the release policy so a user who checks printer
-        # properties sees why an off-site job did not come out immediately.
+        # Comment states the print policy for a user who checks printer
+        # properties. There is no holding: every job prints on submission
+        # (held/PIN release withdrawn, build plan v1.7 §11 R26).
         Set-PrinterProperty -PrinterName $queue -PropertyName 'Config:Comment' `
-            -Value 'Vibe Print. On-site: prints immediately. Off-site: held for release at the device.' `
+            -Value 'Vibe Print. Every job prints on submission; each job is recorded in the print audit trail.' `
             -ErrorAction SilentlyContinue
     }
     catch {
@@ -102,7 +103,7 @@ foreach ($queue in $Queues) {
 
 # --- Default printer -------------------------------------------------------
 # 'General' as the default, so a user who does not think about it does not send
-# client documents to a queue with a different release policy.
+# client documents to a queue with a different queue policy.
 $default = $Queues | Where-Object { $_ -eq 'General' } | Select-Object -First 1
 if (-not $default) { $default = $Queues | Select-Object -First 1 }
 if ($default -and (Get-Printer -Name $default -ErrorAction SilentlyContinue)) {
