@@ -56,23 +56,25 @@ on a second run once this one passes.
 
 ## 3. After install: on the host
 
+The stack lives in `/etc/vibe-sentinel` (`compose.yml` and `.env`). Set up a shorthand:
+
 ```bash
-cd /opt/vibe-sentinel   # or wherever install.sh reported
-sudo docker compose ps
+alias dc='sudo docker compose -p vibe-sentinel --project-directory /etc/vibe-sentinel -f /etc/vibe-sentinel/compose.yml --env-file /etc/vibe-sentinel/.env'
+dc ps
 ```
 
 - [ ] Every service shows `running`/`healthy`, and none is restarting.
 - [ ] Production refuses default secrets:
-      `sudo docker compose exec sentinel-api env | grep -c dev-` prints `0`.
+      `dc exec sentinel-api env | grep -c dev-` prints `0`.
 - [ ] The audit log is append-only for the app role:
-      `sudo docker compose exec postgres psql -U sentinel_app -d sentinel -c "delete from audit_log"`
+      `dc exec sentinel-db psql -U sentinel_app -d sentinel -c "delete from audit_log"`
       fails with *permission denied*.
-- [ ] `.env` is mode `600`: `sudo stat -c %a .env`.
+- [ ] `.env` is mode `600`: `sudo stat -c %a /etc/vibe-sentinel/.env`.
 - [ ] The Wazuh manager loaded the Sentinel rules:
-      `sudo docker compose exec wazuh-manager /var/ossec/bin/wazuh-analysisd -t`
+      `dc exec wazuh-manager /var/ossec/bin/wazuh-analysisd -t`
       reports no errors.
 - [ ] The integration is present:
-      `sudo docker compose exec wazuh-manager ls -l /var/ossec/integrations/custom-sentinel`
+      `dc exec wazuh-manager ls -l /var/ossec/integrations/custom-sentinel`
       is executable, owned `root:wazuh`.
 
 ## 4. After install: in a browser
@@ -104,7 +106,7 @@ sudo docker compose ps
 - [ ] `sudo bash upgrade/upgrade.sh` to the same version completes. It takes a
       `pg_dump` first and aborts if the dump fails.
 - [ ] The next backup window produces a database dump and a restic snapshot
-      (`sudo docker compose logs sentinel-pgdump sentinel-backup`).
+      (`dc logs sentinel-pgdump sentinel-backup`).
 
 ## 7. Known gaps (expected, not failures)
 
