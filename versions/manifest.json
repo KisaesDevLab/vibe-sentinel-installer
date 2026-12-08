@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "sentinel_version": "0.2.0",
+  "sentinel_version": "0.2.1",
   "note": "Every image the appliance runs, with the tag it is built and tested against and the registry digest that tag resolved to (multi-arch index) when this release was cut. lib/secrets.sh runs the digest, so an upstream retag cannot change what runs on a firm's host; the tag stays for humans and for the harness gate. A digest of 'sha256:TODO-pin-during-phase0' (or empty) falls back to the tag, and every install and upgrade then prints a warning naming each such image; REQUIRE_PINNED_IMAGES=1 makes both refuse instead. An entry with \"build\" is built on the host from the checksum-pinned source in that directory. Pinning is not the harness: harness_passed still records whether the detection/integration harness ran against the build, and Phase 0 (QUESTIONS Q-S2) is where the gated families earn it.",
   "digest_placeholder": "sha256:TODO-pin-during-phase0",
   "harness_gating": {
@@ -236,8 +236,8 @@
     },
     "sentinel-api": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-api",
-      "tag": "0.2.0",
-      "digest": "sha256:ffaf313d7f2a26a1479e97d9af4b262c81c8b5171f77d6cfdbf01b2be0f6f275",
+      "tag": "0.2.1",
+      "digest": "sha256:a43e08ab7c77d1104667d5ce29d1bff69ec607b7a8f3c27df233944886f78723",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -246,8 +246,8 @@
     },
     "sentinel-web": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-web",
-      "tag": "0.2.0",
-      "digest": "sha256:dfb972ca603063eaad61b859da5f5f09231e5cc753b5517e131ebd152ade6f99",
+      "tag": "0.2.1",
+      "digest": "sha256:824514daadd74788e27a70bad2c15895efbd197a810ee7787d1768fa42ba263d",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -256,8 +256,8 @@
     },
     "sentinel-worker": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-worker",
-      "tag": "0.2.0",
-      "digest": "sha256:351ee5ba516ce2dd15aa3a74fd2a9130eaf41d1a93845e9c6ee8e273f6cdecb2",
+      "tag": "0.2.1",
+      "digest": "sha256:e802db7d7fd8c68b696e51a3644c45422bf056dfc20315fc25ad2034225a66fd",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
