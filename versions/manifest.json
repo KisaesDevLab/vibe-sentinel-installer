@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "sentinel_version": "0.2.0",
-  "note": "Every third-party image the appliance runs, with the tag it is built and tested against. The digest fields are PLACEHOLDERS: Phase 0 (the 60-day Kisaes dogfood baseline) pins every one of them to a real sha256 after the image has run in production for the baseline period. lib/secrets.sh prefers the digest and falls back to the tag while the placeholder 'sha256:TODO-pin-during-phase0' is present, so the appliance is installable today and immutable once Phase 0 lands. Every install and upgrade prints a prominent warning listing each unpinned image the selected modules run (and which tags float); REQUIRE_PINNED_IMAGES=1 makes both refuse instead. Until then, an upstream retag can change what runs on a firm's host without anyone noticing, which is exactly the drift SENT-V-SENT-001 exists to catch.",
+  "note": "Every image the appliance runs, with the tag it is built and tested against and the registry digest that tag resolved to (multi-arch index) when this release was cut. lib/secrets.sh runs the digest, so an upstream retag cannot change what runs on a firm's host; the tag stays for humans and for the harness gate. A digest of 'sha256:TODO-pin-during-phase0' (or empty) falls back to the tag, and every install and upgrade then prints a warning naming each such image; REQUIRE_PINNED_IMAGES=1 makes both refuse instead. An entry with \"build\" is built on the host from the checksum-pinned source in that directory. Pinning is not the harness: harness_passed still records whether the detection/integration harness ran against the build, and Phase 0 (QUESTIONS Q-S2) is where the gated families earn it.",
   "digest_placeholder": "sha256:TODO-pin-during-phase0",
   "harness_gating": {
     "note": "harness_passed records whether the detection/integration harness has been run against THIS tag. upgrade/upgrade.sh REFUSES to move any image with harness_gated:true unless harness_passed is true for the target version. When the target image is digest-pinned, an optional harness_passed_digest records the digest the harness actually ran against; if present and different from digest, the gate refuses (a harness pass is for one build, not a tag). These four families are gated because a silent break in them does not look like an outage: Uptime Kuma's socket.io API is unversioned and changes between releases (Phase 0 note (c)); Vaultwarden migrates its schema on first boot with no supported downgrade and holds the firm's entire credential set; NetBird carries every agent's only path home; Wazuh IS the detection engine, so a broken decoder set reads as 'quiet' rather than 'down'. (Authentik is released and gated by Vibe Auth - Decision 27; Sentinel ships no image of it.)",
@@ -11,7 +11,7 @@
     "postgres": {
       "repo": "postgres",
       "tag": "16-alpine",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -20,7 +20,7 @@
     "redis": {
       "repo": "redis",
       "tag": "7-alpine",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -29,7 +29,7 @@
     "wazuh-manager": {
       "repo": "wazuh/wazuh-manager",
       "tag": "4.9.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:e0a78683d35556465d599a923ddc2eaec38110f911fc2c82e578f7c4ab038004",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["core"],
@@ -38,7 +38,7 @@
     "wazuh-indexer": {
       "repo": "wazuh/wazuh-indexer",
       "tag": "4.9.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:a7adcac99648b73e075c4fa8daa5bd552da46ec4a7700d7faccd579a2c5e7cc2",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["core"],
@@ -47,7 +47,7 @@
     "wazuh-dashboard": {
       "repo": "wazuh/wazuh-dashboard",
       "tag": "4.9.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:9cc37f86a1efac76c0f0ddbc955dda0bdf72517b5067f384d66bcc7d95338a6c",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["core"],
@@ -56,7 +56,7 @@
     "falco": {
       "repo": "falcosecurity/falco",
       "tag": "0.38.2",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:cdb6b2e6c8af971d366b2938466d2f247acdb7fd54470b7ea2a8dac21711e4b2",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["runtime"],
@@ -65,7 +65,7 @@
     "falcosidekick": {
       "repo": "falcosecurity/falcosidekick",
       "tag": "2.29.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:4e676b81215794e8a27b5863cdc05a493b1c1fa931cdb55487fb6c2b5558b0f5",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["runtime"],
@@ -74,25 +74,26 @@
     "crowdsec": {
       "repo": "crowdsecurity/crowdsec",
       "tag": "v1.6.3",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:a835cdb09ac2e0a06c03c6806da1c273008261fffb46696312777846d43a08ae",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["edge"],
       "note": "LAPI on loopback :8080. Parsers include the Vaultwarden log collection used by the tunnel-mode posture."
     },
     "cs-firewall-bouncer": {
-      "repo": "crowdsecurity/cs-firewall-bouncer",
-      "tag": "v0.0.31",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "repo": "vibe-sentinel-local/cs-firewall-bouncer",
+      "tag": "v0.0.38",
+      "digest": "",
+      "build": "modules/edge/firewall-bouncer",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["edge"],
-      "note": "nftables bouncer on the host. The Cloudflare-side bouncer is a Worker, deployed by modules/edge/cloudflare-worker-bouncer.sh."
+      "note": "nftables bouncer on the host. CrowdSec publishes no image for it, so the installer builds this one from the release binary; the pin is the tarball SHA-256 in modules/edge/firewall-bouncer/Dockerfile, and the tag here must match its BOUNCER_VERSION. The Cloudflare-side bouncer is a Worker, deployed by modules/edge/cloudflare-worker-bouncer.sh."
     },
     "netbird-management": {
       "repo": "netbirdio/management",
       "tag": "0.30.2",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:09ca3a0ec57825e5f5a192a7c37396e4b0c0aeb9a8ceb733150ae003a68428b0",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["mesh"],
@@ -101,7 +102,7 @@
     "netbird-signal": {
       "repo": "netbirdio/signal",
       "tag": "0.30.2",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:bda18eee60f0ff9bc85892b3fd97b75ff249ede58edb419644af916dfb0ac256",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["mesh"],
@@ -109,8 +110,8 @@
     },
     "netbird-dashboard": {
       "repo": "netbirdio/dashboard",
-      "tag": "2.9.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "tag": "v2.9.0",
+      "digest": "sha256:5ec5f8c84e864a87b95d027b4971b65e28b463a4451a886b8351740d10d3bf65",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["mesh"],
@@ -119,7 +120,7 @@
     "netbird-relay": {
       "repo": "netbirdio/relay",
       "tag": "0.30.2",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:2991187d26a5d296f1d86f0e0f03c76e0ab6f1da786f84bd2828fb28a4111425",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["mesh/relay"],
@@ -128,7 +129,7 @@
     "vaultwarden": {
       "repo": "vaultwarden/server",
       "tag": "1.32.5-alpine",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:76d46d32ba4120b022e0a69487f9fd79fc52e2765b1650c5c51a5dd912a3c288",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["keys"],
@@ -137,52 +138,52 @@
     "uptime-kuma": {
       "repo": "louislam/uptime-kuma",
       "tag": "2.0.0-beta.3",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:0c699f39b1952652e809966618c731d7c37b11bcbd7bdc240f263e84f14e1786",
       "harness_gated": true,
       "harness_passed": false,
       "used_by": ["pulse"],
       "note": "v2 line, pinned per Phase 0 note (c). The socket.io API is UNVERSIONED and has changed between releases; the Sentinel monitor adapter is written against this exact build. A break here is silent — monitors simply stop being managed. Phase 0 must confirm the running v2 tag and set harness_passed."
     },
     "greenbone-gvmd": {
-      "repo": "greenbone/gvmd",
+      "repo": "registry.community.greenbone.net/community/gvmd",
       "tag": "stable",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:ac6038804a1c6ab7f8aa6138377b1a742ceaf92ea8783a0f153715a52362c3ed",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
       "note": "Greenbone Community Edition. scan is DEFAULT OFF. 'stable' is a moving tag upstream — Phase 0 pinning matters more here than anywhere else."
     },
     "greenbone-ospd-openvas": {
-      "repo": "greenbone/ospd-openvas",
+      "repo": "registry.community.greenbone.net/community/ospd-openvas",
       "tag": "stable",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:31a85272abc77521c98451ce6834ed7d2f887e98ff1b26ff3fd94f00d000b169",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
       "note": "The scanner itself. NET_ADMIN + NET_RAW only, never privileged."
     },
     "greenbone-gsa": {
-      "repo": "greenbone/gsa",
+      "repo": "registry.community.greenbone.net/community/gsa",
       "tag": "stable",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:d418aa6f44e4dd0518aa689d83956d63aeeda8393d6a8face9c93f9dddca6bc0",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
       "note": "Web UI, published on 127.0.0.1:9392 ONLY (§2.6)."
     },
     "greenbone-pg": {
-      "repo": "greenbone/pg-gvm",
+      "repo": "registry.community.greenbone.net/community/pg-gvm",
       "tag": "stable",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:a18d9e2f0cbba7839e65547a2331ce8f984500e8c4fbe91d08f9a48036d03fa2",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
       "note": "Greenbone's own Postgres with its pinned extensions — deliberately NOT the shared Sentinel instance, so a feed sync cannot stall the control plane."
     },
     "greenbone-redis": {
-      "repo": "greenbone/redis-server",
+      "repo": "registry.community.greenbone.net/community/redis-server",
       "tag": "stable",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:83227e34b276bf7c7453a91bbfc070341af58f7ff40eb707ed6724965fe3846c",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
@@ -191,7 +192,7 @@
     "greenbone-mqtt": {
       "repo": "eclipse-mosquitto",
       "tag": "2.0.20",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:21421af7b32bf9ce508e9090c8eb13bb81f410ca778dc205506180a6f862d0eb",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
@@ -200,7 +201,7 @@
     "ntfy": {
       "repo": "binwiederhier/ntfy",
       "tag": "v2.11.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:4a7d0f0adc6d5d9fc36e64ab55ef676e76e124a2bdd50ce115b6d9c1c7430294",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -209,7 +210,7 @@
     "lego": {
       "repo": "goacme/lego",
       "tag": "v4.19.2",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:9571e4d7ef84ce6a9d8bcda22be2b15bfa76c6d5d0eb417f6ae20e0c0aed6b4e",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -218,7 +219,7 @@
     "cloudflared": {
       "repo": "cloudflare/cloudflared",
       "tag": "2024.10.1",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:52b9529db08f7ef827a2bce04b91945b475c651e46f583c30b70dd6773262ae3",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -227,7 +228,7 @@
     "restic": {
       "repo": "restic/restic",
       "tag": "0.17.3",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:8f5a62b422a2cb1277ea0dd6e826fe1acf649e5b9f02d60e5268d5fd1976255a",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -236,7 +237,7 @@
     "sentinel-api": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-api",
       "tag": "0.2.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:ffaf313d7f2a26a1479e97d9af4b262c81c8b5171f77d6cfdbf01b2be0f6f275",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -246,7 +247,7 @@
     "sentinel-web": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-web",
       "tag": "0.2.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:dfb972ca603063eaad61b859da5f5f09231e5cc753b5517e131ebd152ade6f99",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -256,7 +257,7 @@
     "sentinel-worker": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-worker",
       "tag": "0.2.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:351ee5ba516ce2dd15aa3a74fd2a9130eaf41d1a93845e9c6ee8e273f6cdecb2",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -266,7 +267,7 @@
     "vibe-printer": {
       "repo": "ghcr.io/kisaesdevlab/vibe-printer",
       "tag": "v0.1.0",
-      "digest": "sha256:TODO-pin-during-phase0",
+      "digest": "sha256:1b8f97a19f4dd20df2d4bcf22cf6399b20ab6ad472f052943c2f59112f9efe5c",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["print"],

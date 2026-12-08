@@ -45,6 +45,8 @@ check_image_pins() {
     hit=0
     for m in $used; do module_selected "$m" && hit=1; done
     [ "$hit" -eq 1 ] || continue
+    # Built on the host from a checksum-pinned source (its Dockerfile holds the pin).
+    [ "$(jq -r --arg k "$key" '.images[$k].build // empty' "$MANIFEST_FILE")" = "" ] || continue
     repo="$(json_get "$MANIFEST_FILE" ".images[\"$key\"].repo")"
     tag="$(json_get "$MANIFEST_FILE" ".images[\"$key\"].tag")"
     digest="$(json_get "$MANIFEST_FILE" ".images[\"$key\"].digest")"
@@ -187,6 +189,9 @@ generate_core_secrets() {
   # to boot when it is empty. Generated once and reused on every re-run -
   # rotating it cuts off every caller and every signed-in admin at once.
   ensure_secret_file vibe_print_secret       openssl rand -hex 32 >/dev/null
+  # The nftables bouncer's LAPI key (edge module). CrowdSec registers it at
+  # start from BOUNCER_KEY_firewall; without it the bouncer never connects.
+  ensure_secret_file crowdsec_bouncer_key_firewall openssl rand -hex 32 >/dev/null
   # Cloudflare token arrives from the wizard; store it as a file-backed secret.
   local cf_token
   cf_token="$(config_get '.cloudflare.api_token')"
@@ -348,6 +353,9 @@ write_env_file() {
     echo "SENTINEL_AI_MODE=$(config_get '.modules.ai.mode' 'local')"
     echo "# The host's adm group: sentinel-api joins it to write /var/log/vibe/sentinel-auth.log."
     echo "HOST_ADM_GID=$(host_adm_gid)"
+    echo ""
+    echo "# --- CrowdSec (edge module) ---"
+    echo "CROWDSEC_BOUNCER_KEY_FIREWALL=$(secret_value crowdsec_bouncer_key_firewall)"
     echo ""
     echo "# --- ntfy (publish-only token for sentinel-worker; empty until install.sh provisions it) ---"
     echo "NTFY_TOKEN=$(cat "$SECRETS_DIR/ntfy_token" 2>/dev/null || true)"

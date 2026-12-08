@@ -138,7 +138,8 @@ image_ref_for() { # manifest-file key
   jq -r --arg k "$2" '
     .images[$k] as $i
     | if $i == null then empty
-      elif ($i.digest // "" | startswith("sha256:TODO")) then ($i.repo + ":" + $i.tag)
+      elif ($i.build // null) != null or ($i.digest // "") == "" then ($i.repo + ":" + $i.tag)
+      elif ($i.digest | startswith("sha256:TODO")) then ($i.repo + ":" + $i.tag)
       else ($i.repo + "@" + $i.digest) end' "$1"
 }
 
@@ -171,6 +172,21 @@ GATE_BLOCKED=""
 for key in $CHANGED_IMAGES; do
   gated="$(jq -r --arg k "$key" '.images[$k].harness_gated // false' "$MANIFEST_FILE")"
   [ "$gated" = "true" ] || continue
+  # Pinning the image this host already runs is not a version move: the old
+  # ref is repo:tag, and the image pulled for it IS the build the new digest
+  # names. Only an exact match counts; a tag that moved upstream stays gated.
+  new_ref="$(image_ref_for "$MANIFEST_FILE" "$key")"
+  old_ref="$(jq -r --arg k "$key" '.images[$k].deployed_ref // empty' "$DEPLOYED_MANIFEST")"
+  [ -n "$old_ref" ] || old_ref="$(image_ref_for "$DEPLOYED_MANIFEST" "$key")"
+  case "$new_ref" in
+    *@sha256:*)
+      if [ -n "$old_ref" ] && docker image inspect \
+           --format '{{range .RepoDigests}}{{println .}}{{end}}' "$old_ref" 2>/dev/null \
+           | grep -xF "$new_ref" >/dev/null; then
+        log_ok "GATE: $key is only being pinned to the build already running ($new_ref)"
+        continue
+      fi ;;
+  esac
   passed="$(jq -r --arg k "$key" '.images[$k].harness_passed // false' "$MANIFEST_FILE")"
   tag="$(jq -r --arg k "$key" '.images[$k].tag // "?"' "$MANIFEST_FILE")"
   digest="$(jq -r --arg k "$key" '.images[$k].digest // ""' "$MANIFEST_FILE")"
@@ -348,9 +364,10 @@ if [ "$ntfy_rc" -eq 10 ]; then
 elif [ "$ntfy_rc" -ne 0 ]; then
   die "ntfy publisher provisioning failed."
 fi
+provision_ntfy_subscriber
 
 log "Pulling target images."
-compose_cmd pull --quiet || log_warn "Some images could not be pulled — startup will fail if any are missing locally."
+compose_cmd pull --quiet --ignore-buildable || log_warn "Some images could not be pulled — startup will fail if any are missing locally."
 
 # §2.6 ordering, same gates install.sh uses.
 up() { compose_cmd up -d --no-deps "$@"; }

@@ -515,13 +515,16 @@ stack.
 ### Image pinning
 
 Every image is referenced as `${IMG_*}`, resolved from
-`versions/manifest.json`. The digests are currently
-`sha256:TODO-pin-during-phase0` placeholders — `lib/secrets.sh` prefers a
-digest and falls back to the tag while the placeholder is present, so the
-appliance is installable today and immutable once **Phase 0** (the 60-day
-Kisaes dogfood baseline) pins them. Until then an upstream retag can change
-what runs on a firm's host, which is exactly the drift SENT-V-SENT-001 exists
-to catch.
+`versions/manifest.json`. Each entry carries the tag and the registry digest
+that tag resolved to when the release was cut, and `lib/secrets.sh` runs the
+digest, so an upstream retag cannot change what runs on a firm's host. An entry
+whose digest is the `sha256:TODO-pin-during-phase0` placeholder falls back to
+its tag, with a warning on every install and upgrade (`REQUIRE_PINNED_IMAGES=1`
+refuses instead). The CrowdSec nftables bouncer has no upstream image; it is
+built on the host from the release binary pinned by SHA-256
+(`modules/edge/firewall-bouncer/Dockerfile`). A digest pin is not a harness
+pass: the gated families still need `harness_passed`, which **Phase 0** (the
+60-day Kisaes dogfood baseline) supplies.
 
 ---
 
