@@ -1,4 +1,4 @@
-# Clean-machine install test (v0.2.0)
+# Clean-machine install test (v0.2.1)
 
 `install.sh` has been checked piece by piece but has never run end to end on a
 real host. Run this once on a throwaway VM before installing on the Kisaes box,
@@ -7,20 +7,17 @@ Anything that doesn't match is a bug: note the step and the exact output.
 
 ## 0. Prerequisites
 
-Do these in order. Don't start the VM test until all four are done.
+The release side is done: Vibe-Sentinel `v0.2.1` is tagged, its
+`ghcr.io/kisaesdevlab/vibe-sentinel-{api,web,worker}:0.2.1` images are signed
+and carry their SBOM and CVE-scan attestations, and this repo's `main` pins
+them by digest. Before starting, have everything in the README's "Before you
+start" list ready:
 
-1. Merge the Vibe-Sentinel PR (`release/readiness-hardening`).
-2. Tag the merge commit `v0.2.0` and wait for CI to finish green. The build job
-   pushes `ghcr.io/kisaesdevlab/vibe-sentinel-{api,web,worker}:0.2.0`, signs
-   them and scans them.
-3. Merge this repo's PR (`fix/release-readiness`). The curl bootstrap clones
-   `main`, so the fixes only reach a host after this merge.
-4. Have everything in the README's "Before you start" list ready:
-   - a Cloudflare domain and a scoped API token
-   - Vibe Auth installed and reachable from the VM
-   - an SMTP relay
-   - the firm answers
-   - a host that meets the resource floor
+- a Cloudflare domain and a scoped API token
+- Vibe Auth installed and reachable from the VM
+- an SMTP relay
+- the firm answers
+- a host that meets the resource floor
 
 ## 1. The VM
 
