@@ -44,13 +44,15 @@ on a second run once this one passes.
 
 **Expect these to pass:**
 
-- Both preflight rounds end with no FAIL lines. The unpinned-image warning is
-  expected during Phase 0. Don't set `REQUIRE_PINNED_IMAGES=1` yet.
+- Both preflight rounds end with no FAIL lines, and the image check prints
+  "Every image for the selected modules is pinned by digest". An unpinned-image
+  warning is a failure: note which images it lists.
 - The database step creates `sentinel_app`, runs migrations and seed, and
   prints that the grant check passed.
 - Every first-boot step passes its health gate, including `sentinel-api`,
   `sentinel-worker`, `sentinel-web`, `cloudflared` and the Wazuh indexer and
-  manager.
+  manager. The first `edge` run builds the CrowdSec firewall-bouncer image on
+  the host (it downloads the release binary from GitHub and checks its SHA-256).
 - Break-glass provisioning prints a password and a TOTP secret. **Store both
   in the Kisaes vault now, then clear the terminal scrollback.**
 
@@ -73,6 +75,9 @@ dc ps
 - [ ] The Wazuh manager loaded the Sentinel rules:
       `dc exec wazuh-manager /var/ossec/bin/wazuh-analysisd -t`
       reports no errors.
+- [ ] The firewall bouncer is connected to CrowdSec:
+      `dc exec crowdsec cscli bouncers list` shows `firewall` with a recent
+      *Last API pull*, and `sudo nft list tables` includes `crowdsec`.
 - [ ] The integration is present:
       `dc exec wazuh-manager ls -l /var/ossec/integrations/custom-sentinel`
       is executable, owned `root:wazuh`.
@@ -94,10 +99,12 @@ dc ps
 - [ ] **Falco.** On the host:
       `sudo docker run --rm -it alpine sh -c 'cat /etc/shadow'`.
       A SENT-C-* alert appears naming the container.
-- [ ] **Notifications.** The SENT-V-SENT-001 alert arrived by email, and as a
-      push if a phone is subscribed to the ntfy topic. Subscribing a phone
-      needs a read token on the topic, which the installer doesn't create
-      yet: note it if you need it.
+- [ ] **Notifications.** The SENT-V-SENT-001 alert arrived by email. For
+      push: on a phone with the NetBird client, add the server
+      `https://ntfy.<domain>` in the ntfy app, sign in as `sentinel-phone`
+      with the password from
+      `sudo cat /etc/vibe-sentinel/secrets/ntfy_subscriber_password`, and
+      subscribe to `sentinel-alerts`. The next alert arrives as a push.
 - [ ] **Suppression.** On the SENT-C-* alert, choose *Stop alerting*. The date
       picker won't go past 90 days, and an empty reason is rejected.
 
@@ -110,7 +117,10 @@ dc ps
 
 ## 7. Known gaps (expected, not failures)
 
-- Image digests are placeholders until Phase 0 pins them (QUESTIONS Q-S2).
+- Every image is digest-pinned, but the harness-gated families (Wazuh,
+  NetBird, Vaultwarden, Uptime Kuma) still have `harness_passed: false` until
+  Phase 0 runs the harness (QUESTIONS Q-S2). That blocks upgrading them, not
+  installing them.
 - The breach-law dataset is the 4-state sample, so notices carry the
   "verify with counsel" banner (Q-S1).
 - CrowdSec reads host logs only. The Vaultwarden container-log acquisition

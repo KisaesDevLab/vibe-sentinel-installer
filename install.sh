@@ -229,6 +229,7 @@ if [ "$ntfy_rc" -eq 10 ]; then
 elif [ "$ntfy_rc" -ne 0 ]; then
   die "ntfy publisher provisioning failed."
 fi
+provision_ntfy_subscriber
 
 # ---------------------------------------------------------------------------
 # First-boot ordering (§2.6) — every step gated on health, halt on failure:
@@ -429,3 +430,4 @@ log_ok "Vibe Sentinel is up. Dashboard: https://sentinel.$DOMAIN (behind Cloudfl
 VIBE_AUTH_URL="$(config_get '.identity.vibe_auth_url')"
 log    "Identity: Vibe Auth at $VIBE_AUTH_URL. Register Sentinel from the Appliance console (Single sign-on panel) or by hand per Vibe-Sentinel docs/sso.md; until then only the break-glass accounts can sign in."
 log    "Next: generate endpoint bundles with lite/generate-lite.sh and enroll workstations."
+log    "Phone alerts: in the ntfy app add server https://ntfy.$DOMAIN (reachable over the NetBird mesh), sign in as $NTFY_SUBSCRIBER_USER with the password in $SECRETS_DIR/ntfy_subscriber_password, and subscribe to $NTFY_ALERT_TOPIC."

@@ -22,6 +22,9 @@ services:
     restart: unless-stopped
     environment:
       COLLECTIONS: "crowdsecurity/linux crowdsecurity/sshd"
+      # Registers the nftables bouncer under the name "firewall" with the key
+      # the installer generated, so neither side needs a manual cscli step.
+      BOUNCER_KEY_firewall: ${CROWDSEC_BOUNCER_KEY_FIREWALL}
       # Vaultwarden + Vibe auth-log parsers are enrolled by the keys/edge
       # setup once those modules run (plan Phase 5/7K).
     ports:
@@ -39,16 +42,19 @@ services:
       start_period: 30s
 
   # nftables bouncer — needs the host network + NET_ADMIN to program bans.
+  # CrowdSec ships no image for it; this builds one from the checksum-pinned
+  # release binary (firewall-bouncer/Dockerfile) the first time it is needed.
   cs-firewall-bouncer:
     image: ${IMG_CS_FIREWALL_BOUNCER}
+    build: ${SENTINEL_MODULES_DIR}/edge/firewall-bouncer
     restart: unless-stopped
     network_mode: host
     cap_add:
       - NET_ADMIN
       - NET_RAW
     environment:
-      # LAPI reached over the loopback port published above.
-      API_URL: http://127.0.0.1:8080
-      FIREWALL_BACKEND: nftables
+      # Expanded into api_key by firewall-bouncer.yaml. The LAPI is reached
+      # over the loopback port published above.
+      CROWDSEC_BOUNCER_KEY_FIREWALL: ${CROWDSEC_BOUNCER_KEY_FIREWALL}
     volumes:
       - ${SENTINEL_MODULES_DIR}/edge/firewall-bouncer.yaml:/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml:ro

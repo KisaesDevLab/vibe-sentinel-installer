@@ -50,3 +50,22 @@ provision_ntfy_publisher() {
   log_ok "ntfy publisher $u provisioned (write-only on $NTFY_ALERT_TOPIC)."
   return 10
 }
+
+# The account a phone signs in with to receive the alert pushes: read-only on
+# the alert topic, nothing else. ntfy is mesh-only (ntfy.<domain>), so a phone
+# also needs the NetBird client. The password is generated once, kept in
+# $SECRETS_DIR/ntfy_subscriber_password and reused on re-runs and upgrades.
+NTFY_SUBSCRIBER_USER="${NTFY_SUBSCRIBER_USER:-sentinel-phone}"
+
+provision_ntfy_subscriber() {
+  local u="$NTFY_SUBSCRIBER_USER" f="$SECRETS_DIR/ntfy_subscriber_password"
+  ensure_secret_file ntfy_subscriber_password openssl rand -hex 16 >/dev/null
+  if ! _ntfy user list 2>&1 | grep -Eq "^user $u( |$)"; then
+    NTFY_PASSWORD="$(cat "$f")" \
+      compose_cmd exec -T -e NTFY_PASSWORD ntfy ntfy user add --role=user "$u" >/dev/null 2>&1 \
+      || die "Could not create the ntfy user $u." "Check: docker compose exec ntfy ntfy user list"
+  fi
+  _ntfy access "$u" "$NTFY_ALERT_TOPIC" read-only >/dev/null 2>&1 \
+    || die "Could not grant $u read-only access to the ntfy topic $NTFY_ALERT_TOPIC."
+  log_ok "ntfy subscriber $u ready (read-only on $NTFY_ALERT_TOPIC)."
+}
