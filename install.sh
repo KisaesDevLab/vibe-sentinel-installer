@@ -42,6 +42,8 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 . "$INSTALLER_ROOT/lib/common.sh"
 # shellcheck source=lib/manifests.sh
 . "$INSTALLER_ROOT/lib/manifests.sh"
+# shellcheck source=lib/validate.sh
+. "$INSTALLER_ROOT/lib/validate.sh"
 # shellcheck source=lib/health.sh
 . "$INSTALLER_ROOT/lib/health.sh"
 # shellcheck source=lib/secrets.sh
@@ -130,27 +132,35 @@ else
   run_wizard
 fi
 
-# CLI --modules overrides the config's module list (compensating-control
-# entries from the wizard/config are preserved).
+# --modules decides the module list. The wizard already used it (and asked no
+# per-module question); a --config file's own list is replaced by it here.
 if [ -n "$CLI_MODULES" ]; then
-  SELECTED_MODULES="$(validate_module_list "$CLI_MODULES")"
-  tmp="$(mktemp)"
-  jq --arg m "$SELECTED_MODULES" '.modules.selected = ($m | split(" "))' "$SENTINEL_CONFIG" >"$tmp" && mv "$tmp" "$SENTINEL_CONFIG"
-  chmod 600 "$SENTINEL_CONFIG"
+  SELECTED_MODULES="$(resolve_modules "$CLI_MODULES" "")" || \
+    die "Unknown module '$SELECTED_MODULES' in --modules." "Valid modules: $ALL_MODULES"
+  cfg_update '.modules.selected = ($m | split(" "))' --arg m "$SELECTED_MODULES"
 fi
 SELECTED_MODULES="$(validate_module_list "${SELECTED_MODULES:-$DEFAULT_MODULES}")"
 export SELECTED_MODULES
-log "Selected modules: $SELECTED_MODULES"
 
-# Guard: disabling a Security Six module without a recorded compensating
-# control is refused (plan §2.5) — matters for --config / --modules paths.
-for m in $SECURITY_SIX_MODULES; do
-  if ! module_selected "$m"; then
-    cc="$(config_get ".modules.compensating_controls[\"$m\"]")"
-    [ -n "$cc" ] || die "Module '$m' is disabled but no compensating control is recorded." \
-      "Security Six controls need an answer. Add .modules.compensating_controls.$m (e.g. \"firm uses Tailscale\") to the config, or enable the module."
+# Guard: leaving out a Security Six module without a recorded compensating
+# control is refused (plan §2.5). The wizard has asked already; this catches a
+# --config file, with or without --modules. At a terminal it asks now, for the
+# modules actually left out; unattended it stops and names the config key.
+for m in $(excluded_security_six "$SELECTED_MODULES"); do
+  cc="$(config_get ".modules.compensating_controls[\"$m\"]")"
+  [ -z "$cc" ] || continue
+  if [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
+    cc="$(ask_comp_control "$m")"
+    cfg_update '.modules.compensating_controls[$m] = $c' --arg m "$m" --arg c "$cc"
+  else
+    die "Module '$m' is left out (modules: $SELECTED_MODULES) but no compensating control is recorded." \
+      "Security Six controls need an answer. Either add $m to --modules, or add .modules.compensating_controls.$m to the config, for example \"Firm uses 1Password Business with enforced MFA\"."
   fi
 done
+
+hr
+log "Modules for this install: $SELECTED_MODULES"
+hr
 
 # Persist the kernel preflight's Falco verdict into the config.
 tmp="$(mktemp)"

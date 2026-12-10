@@ -1,0 +1,9 @@
+# shellcheck settings for every script in this repo.
+# Follow `. "$INSTALLER_ROOT/lib/x.sh"` style sources from the script's folder
+# and the repo root.
+external-sources=true
+source-path=SCRIPTDIR
+source-path=SCRIPTDIR/..
+source-path=SCRIPTDIR/../..
+# jq, awk and python filters name their own $variables inside single quotes.
+disable=SC2016

@@ -4,6 +4,8 @@
 . "$(dirname "$0")/helpers.sh"
 # shellcheck source=lib/common.sh
 . "$INSTALLER_ROOT/lib/common.sh"
+# shellcheck source=lib/validate.sh
+. "$INSTALLER_ROOT/lib/validate.sh"
 # shellcheck source=wizard/wizard.sh
 . "$INSTALLER_ROOT/wizard/wizard.sh"
 

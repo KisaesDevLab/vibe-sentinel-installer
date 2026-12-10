@@ -11,8 +11,6 @@
 #
 # Sourced by install.sh; entry points: run_wizard, run_wizard_section
 # shellcheck shell=bash
-# jq filters below name their $variables inside single quotes on purpose.
-# shellcheck disable=SC2016
 
 WIZARD_SECTIONS="firm modules cloudflare vibe-auth smtp subnets options"
 
@@ -165,42 +163,67 @@ wizard_firm() {
     --argjson cc "$consumer_count" --argjson ac "$agent_count" --arg tz "$timezone"
 }
 
+# ask_comp_control <module> — prints the compensating control the firm uses
+# instead of a Security Six module it leaves out (plan §2.5).
+ask_comp_control() {
+  local m="$1" cc=""
+  echo "  '$m' is a Security Six control. Leaving it out requires recording"     >&2
+  echo "  the compensating control the firm uses instead"                         >&2
+  echo "  (e.g. \"firm uses Tailscale\", \"firm uses 1Password Business\")."     >&2
+  while [ -z "$cc" ]; do
+    read -r -p "  Compensating control for '$m': " cc
+  done
+  printf '%s' "$cc"
+}
+
+# wizard_modules — the module list, then a compensating control for every
+# Security Six module left out, then the Vaultwarden mode if keys is on.
+# With --modules (CLI_MODULES) the list is already decided, so the per-module
+# questions are not asked at all: asking and then ignoring the answers is how
+# a firm answered yes to mesh, keys and pulse and got an install of core only.
 wizard_modules() {
   hr
-  echo "Module selection. core is required. runtime/edge/mesh/keys/pulse/print"
-  echo "default ON; scan defaults OFF; ai defaults to local inference."
-  local modules="core" comp_controls="{}"
+  local modules comp_controls="{}"
   local m desc default
-  for m in runtime edge mesh keys pulse print scan; do
-    case "$m" in
-      runtime) desc="Falco container runtime detection";        default=y ;;
-      edge)    desc="CrowdSec + firewall/Cloudflare bouncers";  default=y ;;
-      mesh)    desc="NetBird private network (Security Six #6)"; default=y ;;
-      keys)    desc="Vaultwarden password manager (Security Six)"; default=y ;;
-      pulse)   desc="Uptime Kuma availability monitoring (Security Six)"; default=y ;;
-      print)   desc="Vibe Print gateway (REQ-063 paper controls)"; default=y ;;
-      scan)    desc="Greenbone vulnerability scanner (optional, heavy: 2c/4GB)"; default=n ;;
-    esac
-    if ask_yesno "Enable module '$m' — $desc?" "$default"; then
-      modules="$modules $m"
-    else
-      case " $SECURITY_SIX_MODULES " in
-        *" $m "*)
-          # Disabling a Security Six control requires a recorded compensating
-          # control so the scorecard still has an answer (plan §2.5).
-          echo "  '$m' is a Security Six control. Disabling it requires recording"
-          echo "  the compensating control the firm uses instead"
-          echo "  (e.g. \"firm uses Tailscale\", \"firm uses 1Password Business\")."
-          local cc=""
-          while [ -z "$cc" ]; do
-            read -r -p "  Compensating control for '$m': " cc
-          done
-          comp_controls="$(printf '%s' "$comp_controls" | jq --arg m "$m" --arg c "$cc" '. + {($m): $c}')"
-          ;;
+  if [ -n "${CLI_MODULES:-}" ]; then
+    # shellcheck disable=SC2153  # ALL_MODULES comes from lib/common.sh
+    modules="$(resolve_modules "$CLI_MODULES" "")" || \
+      die "Unknown module '$modules' in --modules." "Valid modules: $ALL_MODULES"
+    echo "Modules come from --modules: $modules"
+    echo "The per-module questions are skipped."
+  else
+    echo "Module selection. core is required. runtime/edge/mesh/keys/pulse/print"
+    echo "default ON; scan defaults OFF; ai defaults to local inference."
+    modules="core"
+    for m in runtime edge mesh keys pulse print scan; do
+      case "$m" in
+        runtime) desc="Falco container runtime detection";        default=y ;;
+        edge)    desc="CrowdSec + firewall/Cloudflare bouncers";  default=y ;;
+        mesh)    desc="NetBird private network (Security Six #6)"; default=y ;;
+        keys)    desc="Vaultwarden password manager (Security Six)"; default=y ;;
+        pulse)   desc="Uptime Kuma availability monitoring (Security Six)"; default=y ;;
+        print)   desc="Vibe Print gateway (REQ-063 paper controls)"; default=y ;;
+        scan)    desc="Greenbone vulnerability scanner (optional, heavy: 2c/4GB)"; default=n ;;
       esac
+      if ask_yesno "Enable module '$m' — $desc?" "$default"; then
+        modules="$modules $m"
+      fi
+    done
+    modules="$modules ai"
+  fi
+
+  # Only modules actually left out need a compensating control; a saved one
+  # is offered again rather than asked from scratch.
+  local cc saved
+  for m in $(excluded_security_six "$modules"); do
+    saved="$(config_get ".modules.compensating_controls[\"$m\"]")"
+    if [ -n "$saved" ] && ask_yesno "  '$m' is left out. Keep the recorded compensating control: \"$saved\"?" y; then
+      cc="$saved"
+    else
+      cc="$(ask_comp_control "$m")"
     fi
+    comp_controls="$(printf '%s' "$comp_controls" | jq --arg m "$m" --arg c "$cc" '. + {($m): $c}')"
   done
-  modules="$modules ai"
 
   # ---- Vaultwarden mode (only if keys enabled) ----------------------------
   local vw_mode="tunnel"
