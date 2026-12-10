@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 # preflight/cloudflare.sh — verifies the firm's Cloudflare API token carries
-# every scope the installer needs (plan §2.6): Zone DNS edit, Tunnel edit,
-# Access apps/policies edit, WAF/rate-limit edit, and the gRPC zone setting.
-# Read scopes are probed with GETs; DNS *edit* is proven with a create+delete
-# of a throwaway TXT record so a read-only token cannot slip through.
+# every permission THIS install needs (plan §2.6). Which permissions those are
+# depends on the modules and the Vaultwarden mode, and lives in ONE file,
+# preflight/cloudflare-scopes.json, which the wizard prints before asking for
+# the token and the Vibe Appliance console shows in its prerequisites.
+#
+# The wizard runs cf_check_scopes right after the token is typed, so a missing
+# permission is fixed at that prompt instead of at the end of the wizard.
+#
+# Probes: DNS edit is proven with a create+delete of a throwaway TXT record, so
+# a read-only token cannot slip through - except when CF_PROBE_READ_ONLY=1
+# (install.sh --preflight-only), which only reads and says so. The others are
+# read probes; the edit itself is exercised when the installer provisions.
 # shellcheck shell=bash
 
 _cfp_call() { # METHOD path [body] — uses CFP_TOKEN
@@ -17,82 +25,106 @@ _cfp_call() { # METHOD path [body] — uses CFP_TOKEN
 
 _cfp_success() { jq -e '.success == true' >/dev/null 2>&1; }
 
-preflight_cloudflare() { # uses config: .firm.domain, .cloudflare.api_token
-  CFP_TOKEN="$(config_get '.cloudflare.api_token')"
-  local domain
-  domain="$(config_get '.firm.domain')"
-  if [ -z "$CFP_TOKEN" ] || [ -z "$domain" ]; then
-    pf_fail "Cloudflare token or domain missing from the wizard answers — cannot verify token scopes."
-    return 1
-  fi
+# The dashboard steps for creating (or fixing) the token, for these modules.
+cf_token_instructions() { # modules vaultwarden-mode
+  local file="${CF_SCOPES_FILE:-$INSTALLER_ROOT/preflight/cloudflare-scopes.json}"
+  local id need perm why
+  echo "The Cloudflare API token needs these permissions for the modules you chose:"
+  while IFS='|' read -r id need perm why; do
+    [ -n "$id" ] || continue
+    if [ "$need" = "required" ]; then
+      printf '  - %s  (%s)\n' "$perm" "$why"
+    else
+      printf '  - %s  (recommended: %s)\n' "$perm" "$why"
+    fi
+  done < <(cf_required_scopes "$1" "$2")
+  echo "Create it at: $(jq -r .create_path "$file")"
+  echo "  Add each permission above as its own row (Group > Permission > Level)."
+  echo "  $(jq -r .resources_note "$file")"
+}
 
-  # 0. Token is valid at all
+_cf_scope_probe() { # probe-id zone-id account-id domain -> 0 ok
+  local probe="$1" zone_id="$2" account_id="$3" domain="$4" resp rec_id
+  case "$probe" in
+    dns)
+      if [ "${CF_PROBE_READ_ONLY:-0}" = "1" ]; then
+        _cfp_call GET "/zones/$zone_id/dns_records?per_page=1" | _cfp_success
+        return
+      fi
+      resp="$(_cfp_call POST "/zones/$zone_id/dns_records" \
+        "$(jq -n --arg n "_vibe-sentinel-preflight.${domain}" '{type:"TXT", name:$n, content:"vibe-sentinel scope probe", ttl:60}')")"
+      printf '%s' "$resp" | _cfp_success || return 1
+      rec_id="$(printf '%s' "$resp" | jq -r '.result.id')"
+      _cfp_call DELETE "/zones/$zone_id/dns_records/$rec_id" >/dev/null
+      ;;
+    tunnel)          _cfp_call GET "/accounts/$account_id/cfd_tunnel?is_deleted=false&per_page=1" | _cfp_success ;;
+    access)          _cfp_call GET "/accounts/$account_id/access/apps?per_page=1" | _cfp_success ;;
+    waf)             _cfp_call GET "/zones/$zone_id/rulesets" | _cfp_success ;;
+    settings)        _cfp_call GET "/zones/$zone_id/settings/grpc" | _cfp_success ;;
+    workers_scripts) _cfp_call GET "/accounts/$account_id/workers/scripts" | _cfp_success ;;
+    workers_routes)  _cfp_call GET "/zones/$zone_id/workers/routes" | _cfp_success ;;
+    *) return 1 ;;
+  esac
+}
+
+# cf_check_scopes <token> <domain> <modules> <vaultwarden-mode>
+# PASS/FAIL per permission this install needs. Returns 1 when the token is
+# invalid, cannot see the zone, or lacks a required permission; a missing
+# recommended one is a WARN.
+cf_check_scopes() {
+  CFP_TOKEN="$1"
+  local domain="$2" modules="$3" vw_mode="$4"
+  local file="${CF_SCOPES_FILE:-$INSTALLER_ROOT/preflight/cloudflare-scopes.json}"
+
   if ! _cfp_call GET "/user/tokens/verify" | _cfp_success; then
-    pf_fail "The Cloudflare API token is invalid or expired. Create a token at dash.cloudflare.com → My Profile → API Tokens with: Zone DNS:Edit, Cloudflare Tunnel:Edit, Access: Apps and Policies:Edit, Zone WAF:Edit, Zone Settings:Edit."
+    pf_fail "The Cloudflare API token is invalid or expired (or this host cannot reach api.cloudflare.com). Create a new one: $(jq -r .create_path "$file")."
     return 1
   fi
   pf_pass "Cloudflare token is valid."
 
-  # Zone lookup
   local zresp zone_id account_id
   zresp="$(_cfp_call GET "/zones?name=${domain}")"
   zone_id="$(printf '%s' "$zresp" | jq -r '.result[0].id // empty')"
   account_id="$(printf '%s' "$zresp" | jq -r '.result[0].account.id // empty')"
   if [ -z "$zone_id" ]; then
-    pf_fail "The token cannot see a Cloudflare zone named '$domain'. Either the domain is not on Cloudflare or the token is scoped to a different zone. Fix the token's zone resources and re-run."
+    pf_fail "The token cannot see a Cloudflare zone named '$domain'. Either the domain is not on Cloudflare, or the token's Zone Resources do not include it. $(jq -r .resources_note "$file")"
     return 1
   fi
-  pf_pass "Zone '$domain' visible to the token (zone $zone_id)."
+  pf_pass "Zone '$domain' visible to the token."
 
-  local failed=0
+  local failed=0 id need perm why probe
+  while IFS='|' read -r id need perm why; do
+    [ -n "$id" ] || continue
+    probe="$(jq -r --arg id "$id" '.scopes[] | select(.id == $id) | .probe' "$file")"
+    if _cf_scope_probe "$probe" "$zone_id" "$account_id" "$domain"; then
+      if [ "$id" = "dns" ] && [ "${CF_PROBE_READ_ONLY:-0}" = "1" ]; then
+        pf_pass "Permission OK: $perm (read checked; edit not tested, nothing was changed)."
+      else
+        pf_pass "Permission OK: $perm."
+      fi
+    elif [ "$need" = "required" ]; then
+      pf_fail "Missing permission: $perm. It $why. Add it to the token."
+      failed=1
+    else
+      pf_warn "Missing recommended permission: $perm. It $why."
+    fi
+  done < <(cf_required_scopes "$modules" "$vw_mode")
 
-  # 1. Zone DNS EDIT — proven by create+delete of a throwaway TXT record.
-  local rec resp rec_id
-  rec="_vibe-sentinel-preflight.${domain}"
-  resp="$(_cfp_call POST "/zones/$zone_id/dns_records" \
-    "$(jq -n --arg n "$rec" '{type:"TXT", name:$n, content:"vibe-sentinel scope probe", ttl:60}')")"
-  if printf '%s' "$resp" | _cfp_success; then
-    rec_id="$(printf '%s' "$resp" | jq -r '.result.id')"
-    _cfp_call DELETE "/zones/$zone_id/dns_records/$rec_id" >/dev/null
-    pf_pass "Scope OK: Zone DNS edit (probe TXT record created and deleted)."
-  else
-    pf_fail "Scope missing: Zone DNS Edit. The installer must create the §2.6 hostnames and answer ACME DNS-01 challenges. Add 'Zone → DNS → Edit' to the token."
-    failed=1
+  if [ "$failed" -ne 0 ]; then
+    echo "  $(jq -r .edit_note "$file")"
+    return 1
   fi
+  return 0
+}
 
-  # 2. Tunnel edit — list tunnels (needs Cloudflare Tunnel read at minimum;
-  #    write is exercised at install when the tunnel is created).
-  if _cfp_call GET "/accounts/$account_id/cfd_tunnel?is_deleted=false&per_page=1" | _cfp_success; then
-    pf_pass "Scope OK: Cloudflare Tunnel (tunnel list readable; edit verified at tunnel creation)."
-  else
-    pf_fail "Scope missing: Cloudflare Tunnel Edit. The dashboards and NetBird are published only through a tunnel. Add 'Account → Cloudflare Tunnel → Edit' to the token."
-    failed=1
+preflight_cloudflare() { # uses config: .firm.domain, .cloudflare.api_token, modules
+  local token domain
+  token="$(config_get '.cloudflare.api_token')"
+  domain="$(config_get '.firm.domain')"
+  if [ -z "$token" ] || [ -z "$domain" ]; then
+    pf_fail "Cloudflare token or domain missing from the wizard answers — cannot verify token permissions."
+    return 1
   fi
-
-  # 3. Access apps/policies edit
-  if _cfp_call GET "/accounts/$account_id/access/apps?per_page=1" | _cfp_success; then
-    pf_pass "Scope OK: Access apps/policies (apps listable)."
-  else
-    pf_fail "Scope missing: Access: Apps and Policies Edit. Dashboards sit behind Access and machine endpoints need bypass policies (§2.2). Add 'Account → Access: Apps and Policies → Edit'."
-    failed=1
-  fi
-
-  # 4. WAF / rate-limit edit — zone rulesets listable
-  if _cfp_call GET "/zones/$zone_id/rulesets" | _cfp_success; then
-    pf_pass "Scope OK: WAF/rate-limit (zone rulesets listable)."
-  else
-    pf_fail "Scope missing: Zone WAF Edit. Vaultwarden tunnel mode requires rate-limit rules on /identity/connect/token and /api/accounts/prelogin. Add 'Zone → Zone WAF → Edit'."
-    failed=1
-  fi
-
-  # 5. gRPC zone setting — readable now, PATCHed at install
-  if _cfp_call GET "/zones/$zone_id/settings/grpc" | _cfp_success; then
-    pf_pass "Scope OK: zone settings (gRPC setting readable; enabled at install for NetBird)."
-  else
-    pf_fail "Scope missing: Zone Settings Edit. NetBird management/signal are gRPC and require the zone gRPC setting on. Add 'Zone → Zone Settings → Edit'."
-    failed=1
-  fi
-
-  [ "$failed" -eq 0 ] && return 0
-  return 1
+  cf_check_scopes "$token" "$domain" "${SELECTED_MODULES:-core}" \
+    "$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')"
 }

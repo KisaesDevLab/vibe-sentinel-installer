@@ -14,6 +14,10 @@
 
 WIZARD_SECTIONS="firm modules cloudflare vibe-auth smtp subnets options"
 
+# The checks the wizard runs at the prompt are the preflight's own.
+# shellcheck source=preflight/cloudflare.sh
+. "$INSTALLER_ROOT/preflight/cloudflare.sh"
+
 # ---------------------------------------------------------------------------
 # Prompt helpers
 # ---------------------------------------------------------------------------
@@ -296,11 +300,30 @@ wizard_cloudflare() {
   hr
   echo "Sentinel publishes its hostnames under a domain on Cloudflare"
   echo "(the firm's own, or a Kisaes-provided <firm>.vibesentinel.app subzone)."
-  local domain cf_token
+  local domain cf_token answer vw_mode
+  vw_mode="$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')"
   ask domain "Firm domain on Cloudflare (e.g. example-cpa.com)" "$(config_get '.firm.domain')"
-  echo "Create an API token with: Zone DNS:Edit, Cloudflare Tunnel:Edit,"
-  echo "Access Apps and Policies:Edit, Zone WAF:Edit, Zone Settings:Edit."
+  echo ""
+  cf_token_instructions "$SELECTED_MODULES" "$vw_mode"
+  echo ""
   ask_secret cf_token "Cloudflare API token (input hidden)"
+
+  # Checked now, at the prompt where it was typed. A token missing a
+  # permission is fixed in the dashboard and keeps its value, so Enter
+  # re-checks the same token.
+  while [ "${WIZARD_SKIP_CHECKS:-0}" != "1" ]; do
+    echo "Checking the token..."
+    if cf_check_scopes "$cf_token" "$domain" "$SELECTED_MODULES" "$vw_mode"; then
+      break
+    fi
+    echo ""
+    read -r -s -p "Fix the token, then press Enter to check it again. Or paste a new token, or type skip to go on (the install will stop at preflight): " answer; echo
+    case "$answer" in
+      skip|SKIP) log_warn "Cloudflare token not verified; preflight will check it again."; break ;;
+      "") : ;;
+      *) cf_token="$answer" ;;
+    esac
+  done
   CF_TOKEN="$cf_token" cfg_update '.firm.domain = $d | .cloudflare.api_token = env.CF_TOKEN' --arg d "$domain"
 }
 

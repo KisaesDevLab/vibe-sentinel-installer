@@ -1,0 +1,75 @@
+{
+  "_doc": "The Cloudflare API token permissions Sentinel needs, and which modules need each. The ONE list: wizard/wizard.sh prints it before asking for the token, preflight/cloudflare.sh probes exactly these, and the Vibe Appliance console reads this file from the installer checkout for its Set up Sentinel prerequisites. `when.module` limits a scope to installs with that module; `when.vaultwarden_mode` to that Vaultwarden mode. `required: false` means the step that uses it degrades to a warning. `probe` names the check in preflight/cloudflare.sh.",
+  "create_path": "dash.cloudflare.com > My Profile > API Tokens > Create Token > Create Custom Token (Get started)",
+  "resources_note": "Under Account Resources, include the firm's account. Under Zone Resources, include the firm's zone (Specific zone > your domain).",
+  "edit_note": "A token that is missing a permission can be fixed in place: API Tokens > the token's ... menu > Edit, add the permission, Continue to summary, Update token. The token value stays the same.",
+  "scopes": [
+    {
+      "id": "dns",
+      "group": "Zone",
+      "permission": "DNS",
+      "level": "Edit",
+      "required": true,
+      "probe": "dns",
+      "why": "creates the Sentinel hostnames and answers the certificate (ACME DNS-01) challenges"
+    },
+    {
+      "id": "tunnel",
+      "group": "Account",
+      "permission": "Cloudflare Tunnel",
+      "level": "Edit",
+      "required": true,
+      "probe": "tunnel",
+      "why": "creates the tunnel that publishes the dashboards; Sentinel opens no inbound port"
+    },
+    {
+      "id": "access",
+      "group": "Account",
+      "permission": "Access: Apps and Policies",
+      "level": "Edit",
+      "required": true,
+      "probe": "access",
+      "why": "puts the dashboards behind a Cloudflare Access login"
+    },
+    {
+      "id": "waf",
+      "group": "Zone",
+      "permission": "Zone WAF",
+      "level": "Edit",
+      "required": true,
+      "probe": "waf",
+      "when": { "module": "keys", "vaultwarden_mode": "tunnel" },
+      "why": "adds the rate limits that protect Vaultwarden's login in tunnel mode"
+    },
+    {
+      "id": "settings",
+      "group": "Zone",
+      "permission": "Zone Settings",
+      "level": "Edit",
+      "required": true,
+      "probe": "settings",
+      "when": { "module": "mesh" },
+      "why": "turns on the zone's gRPC setting, which NetBird (the mesh) needs"
+    },
+    {
+      "id": "workers_scripts",
+      "group": "Account",
+      "permission": "Workers Scripts",
+      "level": "Edit",
+      "required": false,
+      "probe": "workers_scripts",
+      "when": { "module": "edge" },
+      "why": "deploys the CrowdSec bouncer Worker; without it CrowdSec still blocks on this host"
+    },
+    {
+      "id": "workers_routes",
+      "group": "Zone",
+      "permission": "Workers Routes",
+      "level": "Edit",
+      "required": false,
+      "probe": "workers_routes",
+      "when": { "module": "edge" },
+      "why": "routes the Sentinel hostnames through that Worker"
+    }
+  ]
+}

@@ -10,6 +10,7 @@
 . "$INSTALLER_ROOT/wizard/wizard.sh"
 
 docker() { :; }   # no vibe-caddy on this "host"
+export WIZARD_SKIP_CHECKS=1   # no network: the prompt-time checks have their own tests
 
 # Answers in the order the wizard asks. Callers may override pieces.
 firm_answers() { printf '%s\n' "Example CPA LLC" "MO" "Pat Quinn" "pat@example-cpa.com" "" "" ""; }

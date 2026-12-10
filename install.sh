@@ -222,7 +222,11 @@ VW_MODE="$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')"
 cf_discover_zone "$DOMAIN"
 TUNNEL_ID="$(cf_ensure_tunnel "vibe-sentinel-$(printf '%s' "$DOMAIN" | tr '.' '-')")"
 cf_configure_tunnel_ingress "$TUNNEL_ID" "$VW_MODE"
-cf_enable_grpc
+# Only NetBird needs the zone's gRPC setting, and only then does the token
+# carry Zone Settings (preflight/cloudflare-scopes.json).
+if module_selected mesh; then
+  cf_enable_grpc
+fi
 # Mesh IP is unknown until NetBird is up — mesh-only records start at the
 # loopback placeholder and are corrected after the mesh step below.
 cf_provision_hostnames "$TUNNEL_ID" "$(config_get '.network.mesh_bind_ip' '127.0.0.1')" "$VW_MODE"
