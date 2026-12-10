@@ -89,6 +89,34 @@ ask_choice_default() { # var-name "Prompt" default option1 option2 ...
   done
 }
 
+# ask_subnets var-name "Prompt" default — comma-separated CIDRs, each checked
+# as typed. A subnet with host bits set (192.168.1.0/22) is shown as the
+# network it belongs to (192.168.0.0/22) and offered; anything that is not a
+# CIDR is refused with the reason.
+ask_subnets() {
+  local __var="$1" __prompt="$2" __default="$3" __raw __cidr __net __rc __out __bad
+  while true; do
+    ask __raw "$__prompt" "$__default"
+    __out=""; __bad=0
+    for __cidr in $(printf '%s' "$__raw" | tr ',' ' '); do
+      __rc=0; __net="$(cidr_check "$__cidr")" || __rc=$?
+      case "$__rc" in
+        0) __out="$__out,$__net" ;;
+        2) echo "  $__cidr is not a network address: its network is $__net."
+           if ask_yesno "  Use $__net instead?" y; then
+             __out="$__out,$__net"
+           else
+             __bad=1; break
+           fi ;;
+        *) echo "  $__net"; __bad=1; break ;;
+      esac
+    done
+    if [ "$__bad" -eq 0 ] && [ -n "$__out" ]; then break; fi
+    [ -n "$__out" ] || [ "$__bad" -eq 1 ] || echo "  At least one subnet is required."
+  done
+  printf -v "$__var" '%s' "${__out#,}"
+}
+
 hr() { printf '%s\n' "--------------------------------------------------------------------"; }
 
 # cfg_update <jq-filter> [jq args...] — apply a filter to the config in place,
@@ -313,10 +341,16 @@ wizard_subnets() {
   ask business_hours  "Business hours (local, HH:MM-HH:MM)" "$(config_get '.firm.business_hours' '08:00-18:00')"
   ask backup_window   "Backup window (HH:MM-HH:MM; backup activity inside it is not alerted)" "$(config_get '.firm.backup_window' '01:00-03:00')"
   ask maint_window    "Maintenance window (e.g. Sun 22:00-24:00)" "$(config_get '.firm.maintenance_window' 'Sun 22:00-24:00')"
-  echo "On-site subnets label each print job as on-premises or not in the audit"
-  echo "log, and scope the printer-isolation firewall rules. Every job prints on"
-  echo "submission; there is no hold and no PIN."
-  ask onsite_subnets  "Firm on-premises subnets (comma-separated CIDRs)" "$(config_get '.firm.onsite_subnets_csv' '192.168.1.0/24')"
+  echo "Office subnets: the networks your office computers and printers are on."
+  echo "Sentinel uses them to mark print jobs as sent from the office or not, and"
+  echo "to scope the printer firewall rules."
+  local subnet_default
+  subnet_default="$(config_get '.firm.onsite_subnets_csv')"
+  if [ -z "$subnet_default" ]; then
+    subnet_default="$(host_subnets)"
+    [ -n "$subnet_default" ] && echo "(The default below is this host's own network.)"
+  fi
+  ask_subnets onsite_subnets "Firm on-premises subnets (comma-separated CIDRs)" "${subnet_default:-192.168.1.0/24}"
   cfg_update '.firm += {
       staff_countries: ($sc | split(",") | map(gsub("^\\s+|\\s+$";"") | ascii_upcase)),
       business_hours: $bh, backup_window: $bw, maintenance_window: $mw,

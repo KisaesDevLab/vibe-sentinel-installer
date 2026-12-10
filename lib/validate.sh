@@ -130,6 +130,20 @@ cidr_check() {
   return 2
 }
 
+# subnets_problems <csv> - one line per subnet that is not a network address,
+# saying what to use instead; nothing when every one is fine.
+subnets_problems() {
+  local cidr net rc
+  for cidr in $(printf '%s' "$1" | tr ',' ' '); do
+    rc=0; net="$(cidr_check "$cidr")" || rc=$?
+    case "$rc" in
+      0) : ;;
+      2) printf '%s is not a network address; use %s\n' "$cidr" "$net" ;;
+      *) printf '%s\n' "$net" ;;
+    esac
+  done
+}
+
 # host_subnets - this host's private IPv4 networks, comma separated, from
 # `ip -o -4 addr` (or the text in $1, for tests). Skips loopback, Docker and
 # mesh interfaces, which are not the office network.

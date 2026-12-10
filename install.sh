@@ -164,6 +164,18 @@ for m in $(excluded_security_six "$SELECTED_MODULES"); do
   fi
 done
 
+# Office subnets from a --config file get the same check the wizard makes.
+subnet_problems="$(subnets_problems "$(config_get '.firm.onsite_subnets | join(",")')")"
+if [ -n "$subnet_problems" ]; then
+  if [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
+    printf '%s\n' "$subnet_problems" >&2
+    wizard_subnets
+  else
+    die "The office subnets in the config are not valid: $(printf '%s' "$subnet_problems" | paste -sd ';' -)" \
+      "Fix .firm.onsite_subnets (and .firm.onsite_subnets_csv) in the config, then re-run."
+  fi
+fi
+
 hr
 log "Modules for this install: $SELECTED_MODULES"
 hr
