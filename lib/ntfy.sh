@@ -29,7 +29,7 @@ provision_ntfy_publisher() {
   if ! _ntfy user list 2>&1 | grep -Eq "^user $u( |$)"; then
     NTFY_PASSWORD="$(openssl rand -hex 24)" \
       compose_cmd exec -T -e NTFY_PASSWORD ntfy ntfy user add --role=user "$u" >/dev/null 2>&1 \
-      || die "Could not create the ntfy user $u." "Check: docker compose exec ntfy ntfy user list"
+      || die "Could not create the ntfy user $u." "Check: sudo docker compose -p vibe-sentinel exec ntfy ntfy user list"
   fi
   _ntfy access "$u" "$NTFY_ALERT_TOPIC" write-only >/dev/null 2>&1 \
     || die "Could not grant $u write-only access to the ntfy topic $NTFY_ALERT_TOPIC."
@@ -63,7 +63,7 @@ provision_ntfy_subscriber() {
   if ! _ntfy user list 2>&1 | grep -Eq "^user $u( |$)"; then
     NTFY_PASSWORD="$(cat "$f")" \
       compose_cmd exec -T -e NTFY_PASSWORD ntfy ntfy user add --role=user "$u" >/dev/null 2>&1 \
-      || die "Could not create the ntfy user $u." "Check: docker compose exec ntfy ntfy user list"
+      || die "Could not create the ntfy user $u." "Check: sudo docker compose -p vibe-sentinel exec ntfy ntfy user list"
   fi
   _ntfy access "$u" "$NTFY_ALERT_TOPIC" read-only >/dev/null 2>&1 \
     || die "Could not grant $u read-only access to the ntfy topic $NTFY_ALERT_TOPIC."

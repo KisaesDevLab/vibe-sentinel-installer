@@ -260,4 +260,4 @@ else
 fi
 
 log_ok "NetBird identity: provider 'netbird' in the firm's Authentik, issuer $ISSUER"
-log    "If netbird-management was already running, restart it to pick up management.json: docker compose -f $SENTINEL_COMPOSE --env-file $SENTINEL_ENV_FILE restart netbird-management"
+log    "If netbird-management was already running, restart it to pick up management.json: sudo docker compose -f $SENTINEL_COMPOSE --env-file $SENTINEL_ENV_FILE restart netbird-management"
