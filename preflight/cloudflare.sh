@@ -77,7 +77,8 @@ cf_check_scopes() {
   local file="${CF_SCOPES_FILE:-$INSTALLER_ROOT/preflight/cloudflare-scopes.json}"
 
   if ! _cfp_call GET "/user/tokens/verify" | _cfp_success; then
-    pf_fail "The Cloudflare API token is invalid or expired (or this host cannot reach api.cloudflare.com). Create a new one: $(jq -r .create_path "$file")."
+    pf_fail "The Cloudflare API token is invalid or expired (or this host cannot reach api.cloudflare.com)." \
+      "Create a new token ($(jq -r .create_path "$file")), then: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure cloudflare"
     return 1
   fi
   pf_pass "Cloudflare token is valid."
@@ -87,7 +88,8 @@ cf_check_scopes() {
   zone_id="$(printf '%s' "$zresp" | jq -r '.result[0].id // empty')"
   account_id="$(printf '%s' "$zresp" | jq -r '.result[0].account.id // empty')"
   if [ -z "$zone_id" ]; then
-    pf_fail "The token cannot see a Cloudflare zone named '$domain'. Either the domain is not on Cloudflare, or the token's Zone Resources do not include it. $(jq -r .resources_note "$file")"
+    pf_fail "The token cannot see a Cloudflare zone named '$domain': the domain is not on Cloudflare, or the token's Zone Resources leave it out." \
+      "Edit the token: $(jq -r .resources_note "$file")"
     return 1
   fi
   pf_pass "Zone '$domain' visible to the token."
@@ -103,7 +105,8 @@ cf_check_scopes() {
         pf_pass "Permission OK: $perm."
       fi
     elif [ "$need" = "required" ]; then
-      pf_fail "Missing permission: $perm. It $why. Add it to the token."
+      pf_fail "Missing permission: $perm. It $why." \
+      "Edit the token and add $perm (the token value stays the same)."
       failed=1
     else
       pf_warn "Missing recommended permission: $perm. It $why."
@@ -122,7 +125,8 @@ preflight_cloudflare() { # uses config: .firm.domain, .cloudflare.api_token, mod
   token="$(config_get '.cloudflare.api_token')"
   domain="$(config_get '.firm.domain')"
   if [ -z "$token" ] || [ -z "$domain" ]; then
-    pf_fail "Cloudflare token or domain missing from the wizard answers — cannot verify token permissions."
+    pf_fail "The Cloudflare token or domain is missing from the saved answers." \
+      "sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure cloudflare"
     return 1
   fi
   cf_check_scopes "$token" "$domain" "${SELECTED_MODULES:-core}" \

@@ -26,33 +26,38 @@ preflight_auditd() {
   local fix="sudo apt-get install -y ${AUDITD_PACKAGES[*]} && sudo systemctl enable --now auditd"
   if ! command -v auditctl >/dev/null 2>&1; then
     if [ "${PREFLIGHT_READ_ONLY:-0}" = "1" ]; then
-      pf_fail "auditd is not installed. Sentinel's host-integrity monitoring (privileged commands, identity file changes) depends on it. Install it with: $fix"
+      pf_fail "auditd is not installed. Sentinel's host-integrity monitoring depends on it." \
+      "$fix"
       return 1
     fi
     if [ -t 0 ] && [ "${UNATTENDED:-0}" != "1" ]; then
       echo "auditd is not installed. Sentinel's host-integrity monitoring (privileged"
       echo "commands, changes to identity files) depends on it."
       if ! ask_yesno "Install it now (${AUDITD_PACKAGES[*]})?" y; then
-        pf_fail "auditd is not installed. Install it with: $fix, then re-run."
+        pf_fail "auditd is not installed." \
+      "$fix"
         return 1
       fi
     else
       log "auditd is not installed and there is no terminal to ask at; installing it (the Vibe Appliance normally does this first)."
     fi
     if ! _auditd_install; then
-      pf_fail "auditd could not be installed (see $SENTINEL_LOG). Run by hand: $fix"
+      pf_fail "auditd could not be installed (details in $SENTINEL_LOG)." \
+      "$fix"
       return 1
     fi
   fi
 
   if ! systemctl is-active --quiet auditd; then
     if [ "${PREFLIGHT_READ_ONLY:-0}" = "1" ]; then
-      pf_fail "auditd is installed but not running. Start it with: sudo systemctl enable --now auditd"
+      pf_fail "auditd is installed but not running." \
+      "sudo systemctl enable --now auditd"
       return 1
     fi
     log "auditd installed but not running — starting it."
     if ! systemctl enable --now auditd >/dev/null 2>&1; then
-      pf_fail "auditd is installed but could not be started. Check: sudo journalctl -u auditd"
+      pf_fail "auditd is installed but could not be started." \
+      "Read why: sudo journalctl -u auditd -n 50"
       return 1
     fi
   fi
@@ -66,7 +71,8 @@ preflight_auditd() {
   if [ -n "$audit_pid" ] && [ "$audit_pid" != "0" ] && [ "$audit_pid" != "$auditd_pid" ]; then
     local owner
     owner="$(ps -o comm= -p "$audit_pid" 2>/dev/null || echo "pid $audit_pid")"
-    pf_fail "Another audit consumer ('$owner', pid $audit_pid) owns the kernel audit socket instead of auditd. Only one consumer is possible — remove or reconfigure that agent (common culprits: go-audit, laurel, another EDR), then re-run."
+    pf_fail "Another program ('$owner', pid $audit_pid) owns the kernel audit socket instead of auditd. Only one can." \
+      "Remove or reconfigure that agent (common ones: go-audit, laurel, another EDR), then: sudo systemctl restart auditd"
     return 1
   fi
 

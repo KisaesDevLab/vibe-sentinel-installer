@@ -37,7 +37,8 @@ preflight_resources() {
   # the requirement resolved to nothing is the wrong direction to fail in - the
   # whole point of this check is that Sentinel is heavy.
   if [ "${need_cpu10:-0}" -le 0 ] || [ "${need_mem:-0}" -le 0 ]; then
-    pf_fail "Could not read a resource floor for the selected modules ($SELECTED_MODULES). Each module declares one in modules/<id>/manifest.json; a missing or unreadable manifest means this check verified nothing."
+    pf_fail "Could not read the resource needs of the selected modules ($SELECTED_MODULES) from modules/<id>/manifest.json." \
+      "This is an installer packaging problem: update the installer (cd ${INSTALLER_ROOT:-.} && sudo git pull) and run it again."
     return 1
   fi
 
@@ -48,13 +49,15 @@ preflight_resources() {
 
   local need_cores_disp="$((need_cpu10 / 10)).$((need_cpu10 % 10))"
   if [ $((cores * 10)) -lt "$need_cpu10" ]; then
-    pf_fail "This host has $cores CPU cores but the selected modules ($SELECTED_MODULES) need $need_cores_disp. Deselect modules (e.g. scan) or use a larger host."
+    pf_fail "This host has $cores CPU cores but the selected modules ($SELECTED_MODULES) need $need_cores_disp." \
+      "Use a larger host, or leave out modules (scan is the heaviest): sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure modules"
     return 1
   fi
   pf_pass "CPU: $cores cores available, $need_cores_disp required for: $SELECTED_MODULES"
 
   if [ "$mem_avail_mb" -lt "$need_mem" ]; then
-    pf_fail "Only ${mem_avail_mb} MB of memory is available but the selected modules need ${need_mem} MB free. On a shared Vibe host, stop unneeded services, add RAM, or deselect modules."
+    pf_fail "Only ${mem_avail_mb} MB of memory is free but the selected modules need ${need_mem} MB." \
+      "Add RAM or use a larger host, stop services this host does not need, or leave out modules: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure modules"
     return 1
   fi
   pf_pass "Memory: ${mem_avail_mb} MB available, ${need_mem} MB required"
@@ -71,11 +74,14 @@ preflight_resources() {
   local data_dir="/var/lib" free_gb
   free_gb="$(df -BG --output=avail "$data_dir" 2>/dev/null | tail -1 | tr -dc '0-9')"
   if [ -z "$free_gb" ]; then
-    pf_fail "Could not measure free disk space on $data_dir."
+    pf_fail "Could not measure free disk space on $data_dir." \
+      "Check the disk is mounted: df -h $data_dir" \
+      "Check the disk is mounted: df -h $data_dir"
     return 1
   fi
   if [ "$free_gb" -lt "$need_disk_gb" ]; then
-    pf_fail "Disk: ${free_gb} GB free on $data_dir but ~${need_disk_gb} GB is needed for $agents agents × ${retention_days}d warm retention (30d hot + warm + 30% headroom). Add disk, lower the retention, or reduce the agent estimate if it was wrong."
+    pf_fail "Disk: ${free_gb} GB free on $data_dir but about ${need_disk_gb} GB is needed for $agents agents with ${retention_days} days of retention." \
+      "Add disk space; or, if the agent count was too high: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure firm"
     return 1
   fi
   pf_pass "Disk: ${free_gb} GB free, ~${need_disk_gb} GB required ($agents agents, ${retention_days}d warm retention, 30% headroom)"

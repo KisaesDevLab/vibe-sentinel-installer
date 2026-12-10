@@ -141,9 +141,9 @@ rerun_command() {
 
 # preflight_stop <phase-name> — end a failed preflight with the next step.
 preflight_stop() {
-  die "Preflight found problems ($1) — see the FAIL lines above." \
-      "Fix each FAIL, then run: $(rerun_command)
-Your answers are saved in $SENTINEL_CONFIG; a re-run offers them again."
+  pf_summary >&2
+  die "Preflight did not pass ($1). Nothing was installed." \
+      "Do the steps above, then run: $(rerun_command)"
 }
 
 # ---------------------------------------------------------------------------
@@ -157,6 +157,7 @@ run_preflight() { # script-basename function-name
 
 log "Preflight (host) — every check prints PASS or FAIL with a plain-English reason."
 PREFLIGHT_A_FAILED=0
+pf_reset
 run_preflight os.sh        preflight_os        || PREFLIGHT_A_FAILED=1
 run_preflight docker.sh    preflight_docker    || PREFLIGHT_A_FAILED=1
 run_preflight kernel.sh    preflight_kernel    || PREFLIGHT_A_FAILED=1
@@ -219,7 +220,8 @@ for m in $(excluded_security_six "$SELECTED_MODULES"); do
     continue
   fi
   if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
-    pf_fail "Module '$m' is left out, and its compensating control cannot stand on the firm record: $cc_reason Fix it with: sudo bash $INSTALLER_ROOT/install.sh --reconfigure modules"
+    pf_fail "Module '$m' is left out, and its compensating control cannot stand on the firm record: $cc_reason" \
+      "sudo bash $INSTALLER_ROOT/install.sh --reconfigure modules"
     PREFLIGHT_A_FAILED=1
   elif [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
     [ -z "$cc" ] || log_warn "The recorded compensating control for '$m' cannot stand on the firm record: $cc_reason"
@@ -238,7 +240,8 @@ done
 subnet_problems="$(subnets_problems "$(config_get '.firm.onsite_subnets | join(",")')")"
 if [ -n "$subnet_problems" ]; then
   if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
-    pf_fail "The office subnets are not valid: $(printf '%s' "$subnet_problems" | paste -sd ';' -). Fix them with: sudo bash $INSTALLER_ROOT/install.sh --reconfigure subnets"
+    pf_fail "The office subnets are not valid: $(printf '%s' "$subnet_problems" | paste -sd ';' -)." \
+      "sudo bash $INSTALLER_ROOT/install.sh --reconfigure subnets"
     PREFLIGHT_A_FAILED=1
   elif [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
     printf '%s\n' "$subnet_problems" >&2
@@ -264,6 +267,8 @@ fi
 # ---------------------------------------------------------------------------
 log "Preflight (firm inputs)"
 PREFLIGHT_B_FAILED=0
+# The wizard's own checks also print FAILs; only this run's belong in the list.
+[ "$PREFLIGHT_ONLY" -eq 1 ] || pf_reset
 run_preflight resources.sh  preflight_resources  || PREFLIGHT_B_FAILED=1
 run_preflight ports.sh      preflight_ports      || PREFLIGHT_B_FAILED=1
 run_preflight dns.sh        preflight_dns        || PREFLIGHT_B_FAILED=1

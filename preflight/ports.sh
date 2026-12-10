@@ -106,7 +106,8 @@ EOF
   fi
 
   if [ ${#checks[@]} -eq 0 ]; then
-    pf_fail "No host ports resolved from the selected modules ($SELECTED_MODULES). Every module ships a manifest.json declaring what it publishes; a missing or unreadable one means this check verified nothing. Look for modules/<id>/manifest.json."
+    pf_fail "No host ports could be read for the selected modules ($SELECTED_MODULES) from modules/<id>/manifest.json, so nothing was checked." \
+      "This is an installer packaging problem: update the installer (cd ${INSTALLER_ROOT:-.} && sudo git pull) and run it again."
     return 1
   fi
 
@@ -132,9 +133,11 @@ EOF
 
     proc="$(printf '%s' "$listeners" | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2)"
     if owner="$(_appliance_port_owner "$port")"; then
-      pf_fail "Port $port/$proto ($label) is already published by $owner. Both cannot bind it. Either move Sentinel to its own host, or - for 443 specifically - run Vaultwarden in tunnel mode instead of mesh_only so it does not need the mesh listener. Sentinel's port map is declared in modules/<id>/manifest.json."
+      pf_fail "Port $port/$proto ($label) is already used by $owner." \
+      "$( [ "$port" = 443 ] && echo "Switch Vaultwarden to tunnel mode: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure modules" || echo "Run Sentinel on its own host.")"
     else
-      pf_fail "Port $port/$proto ($label) is already in use by '${proc:-unknown process}'. If another appliance or service owns it, move that service or run Sentinel on a dedicated host. Sentinel's port map is declared in modules/<id>/manifest.json."
+      pf_fail "Port $port/$proto ($label) is already in use by '${proc:-unknown process}'." \
+      "Find the owner with: sudo ss -lntup sport = :$port  — then stop or move that service, or run Sentinel on its own host."
     fi
     conflict=1
   done

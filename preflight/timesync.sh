@@ -19,7 +19,8 @@ preflight_timesync() {
     # Not synchronized — try enabling timesyncd before failing (not in a
     # read-only preflight, which changes nothing).
     if [ "${PREFLIGHT_READ_ONLY:-0}" = "1" ]; then
-      pf_fail "The clock is not NTP-synchronized. A normal install enables systemd-timesyncd; to do it now: sudo timedatectl set-ntp true"
+      pf_fail "The clock is not NTP-synchronized. A normal install enables systemd-timesyncd." \
+      "sudo timedatectl set-ntp true"
       return 1
     fi
     log "Clock not NTP-synchronized — enabling systemd-timesyncd."
@@ -32,6 +33,7 @@ preflight_timesync() {
     fi
   fi
 
-  pf_fail "No active time synchronization found. Alert timestamps, log integrity (SENT-H-008), and breach-notification deadlines all depend on a correct clock. Enable one: 'timedatectl set-ntp true' or 'apt-get install -y chrony && systemctl enable --now chrony', then re-run."
+  pf_fail "No active time synchronization. Alert timestamps, log integrity and breach-notification deadlines depend on a correct clock." \
+      "sudo apt-get install -y chrony && sudo systemctl enable --now chrony"
   return 1
 }

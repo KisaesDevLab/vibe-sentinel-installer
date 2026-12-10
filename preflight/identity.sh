@@ -45,9 +45,11 @@ vibe_auth_check() {
   case "$url" in
     https://*) : ;;
     http://*)  pf_warn "Vibe Auth URL is plain http ($url). Sign-in tokens will cross the network unencrypted unless this is a lab." ;;
-    "") pf_fail "No Vibe Auth URL was given. Sentinel deploys no identity provider (Decision 27): install Vibe Auth first, then give its URL."
+    "") pf_fail "No Vibe Auth URL was given. Sentinel uses the firm's Vibe Auth to sign staff in and deploys no identity provider of its own." \
+      "Install Vibe Auth from the Vibe Appliance console, then: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure vibe-auth"
         return 1 ;;
-    *) pf_fail "Vibe Auth URL must start with https:// (got '$url'). It is the appliance host that serves /auth/ and /vibe-auth/, e.g. https://apps.example-cpa.com."
+    *) pf_fail "The Vibe Auth URL must start with https:// (got '$url')." \
+      "sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure vibe-auth  (e.g. https://apps.example-cpa.com)"
        return 1 ;;
   esac
   host="$(_idp_host "$url")"
@@ -63,9 +65,11 @@ vibe_auth_check() {
   # (a) nothing answers
   if [ "$ak_code" = "000" ] && [ "$br_code" = "000" ]; then
     if ! _idp_resolves "$host"; then
-      pf_fail "Vibe Auth: $host does not resolve in DNS. Check the spelling of the URL, or add the DNS record for it."
+      pf_fail "Vibe Auth: $host does not resolve in DNS." \
+      "Check the spelling (sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure vibe-auth), or add the DNS record for $host."
     else
-      pf_fail "Vibe Auth: nothing answered at $url (connection refused or timed out). Check that the appliance running Vibe Auth is up and that this host can reach it on port 443."
+      pf_fail "Vibe Auth: nothing answered at $url (connection refused or timed out)." \
+      "Check the appliance running Vibe Auth is up, and test from here: curl -I $url/vibe-auth/health"
     fi
     return 1
   fi
@@ -78,18 +82,21 @@ vibe_auth_check() {
 
   # (b) Authentik up, broker not
   if [[ "$ak_code" == 2* ]]; then
-    pf_fail "Vibe Auth: Authentik answers at $url/auth/, but the Vibe Auth broker does not ($url/vibe-auth/health returned $br_code). The broker is not installed, or not routed at /vibe-auth/ on the host serving this URL. Install Vibe Auth through the Vibe Appliance console on that host, or fix its /vibe-auth/ route.$behind_cf"
+    pf_fail "Vibe Auth: Authentik answers at $url/auth/, but the Vibe Auth broker does not ($url/vibe-auth/health returned $br_code). The broker is not installed, or not routed at /vibe-auth/ on the host serving this URL.$behind_cf" \
+      "On the appliance that serves $host, install (or repair) Vibe Auth from its console, then: curl -I $url/vibe-auth/health"
     return 1
   fi
 
   # broker up, Authentik not
   if [ "$br_code" = "200" ]; then
-    pf_fail "Vibe Auth: the broker answers, but Authentik does not ($url/auth/-/health/live/ returned $ak_code). Authentik may still be starting - wait a few minutes - or its /auth/ route is missing.$behind_cf"
+    pf_fail "Vibe Auth: the broker answers, but Authentik does not ($url/auth/-/health/live/ returned $ak_code). It may still be starting, or its /auth/ route is missing.$behind_cf" \
+      "Wait a few minutes and check again: curl -I $url/auth/-/health/live/"
     return 1
   fi
 
   # something answers, but neither is Vibe Auth
-  pf_fail "Vibe Auth: something answers at $url, but it is not Vibe Auth (/auth/-/health/live/ returned $ak_code, /vibe-auth/health returned $br_code). Check the URL: it is the appliance host that serves /auth/ and /vibe-auth/.$behind_cf"
+  pf_fail "Vibe Auth: something answers at $url, but it is not Vibe Auth (/auth/-/health/live/ returned $ak_code, /vibe-auth/health returned $br_code).$behind_cf" \
+      "Give the URL of the appliance that serves /auth/ and /vibe-auth/: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure vibe-auth"
   return 1
 }
 
@@ -101,7 +108,8 @@ vibe_auth_token_check() {
     pf_pass "Authentik API token can read the directory (GET /api/v3/core/users/ → 200)."
     return 0
   fi
-  pf_fail "Authentik API token cannot read the directory (GET $url/auth/api/v3/core/users/ → $code). Create it as described above: an API token on a service account in a group with 'Can view User' and 'Can view Group'."
+  pf_fail "The Authentik API token cannot read the directory (GET $url/auth/api/v3/core/users/ → $code)." \
+      "Give the token's service account a group with 'Can view User' and 'Can view Group', or make a new token: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure vibe-auth"
   return 1
 }
 

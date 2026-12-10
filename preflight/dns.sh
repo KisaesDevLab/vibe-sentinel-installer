@@ -17,13 +17,15 @@ preflight_dns() {
   local domain
   domain="$(config_get '.firm.domain')"
   if [ -z "$domain" ]; then
-    pf_fail "No firm domain in the wizard answers — cannot check DNS."
+    pf_fail "No firm domain in the saved answers — DNS cannot be checked." \
+      "sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure cloudflare"
     return 1
   fi
 
   # 1. Host can resolve external names at all
   if ! getent hosts api.cloudflare.com >/dev/null 2>&1; then
-    pf_fail "This host cannot resolve public DNS (api.cloudflare.com failed). Fix /etc/resolv.conf or the upstream resolver — the tunnel, ACME, and image pulls all need DNS."
+    pf_fail "This host cannot resolve public DNS (api.cloudflare.com failed). The tunnel, certificates and image pulls all need DNS." \
+      "Check the resolver: resolvectl status (or /etc/resolv.conf), then: getent hosts api.cloudflare.com"
     return 1
   fi
   pf_pass "Host resolves public DNS."
@@ -32,7 +34,8 @@ preflight_dns() {
   local ns
   ns="$(_dns_lookup_ns "$domain")"
   if [ -z "$ns" ]; then
-    pf_fail "Domain '$domain' has no resolvable NS records — is it registered and delegated? The §2.6 hostnames cannot be created on an undelegated domain."
+    pf_fail "Domain '$domain' has no nameservers (NS records) — it may not be registered or delegated." \
+      "Check the domain at its registrar; or, if it was mistyped: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure cloudflare"
     return 1
   fi
   if printf '%s' "$ns" | grep -qi 'cloudflare.com'; then
@@ -40,7 +43,8 @@ preflight_dns() {
   elif [ "$ns" = "resolved-no-ns-info" ]; then
     pf_warn "Could not enumerate NS records (dig not installed) — Cloudflare zone visibility is verified separately by the token preflight."
   else
-    pf_fail "Domain '$domain' is NOT delegated to Cloudflare (NS: $(printf '%s' "$ns" | tr '\n' ' ')). Point the domain's nameservers at the pair Cloudflare assigned in the dashboard, wait for delegation, then re-run."
+    pf_fail "Domain '$domain' is not using Cloudflare's nameservers (NS: $(printf '%s' "$ns" | tr '\n' ' '))." \
+      "At the registrar, set the nameservers to the pair Cloudflare shows for $domain (Cloudflare dashboard > $domain > Overview), and wait until it says Active."
     return 1
   fi
   return 0

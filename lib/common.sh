@@ -44,9 +44,35 @@ log_warn() { printf '%s[ WARN ]%s %s\n' "$_c_yel" "$_c_off" "$*" >&2; _log_line 
 log_err()  { printf '%s[ FAIL ]%s %s\n' "$_c_red" "$_c_off" "$*" >&2; _log_line FAIL "$*"; }
 
 # Preflight result helpers — every check prints PASS/FAIL with a plain-English reason.
-pf_pass() { printf '%sPASS%s  %s\n' "$_c_grn" "$_c_off" "$*"; _log_line PASS "$*"; return 0; }
-pf_fail() { printf '%sFAIL%s  %s\n' "$_c_red" "$_c_off" "$*"; _log_line FAIL "$*"; return 1; }
-pf_warn() { printf '%sWARN%s  %s\n' "$_c_yel" "$_c_off" "$*"; _log_line WARN "$*"; return 0; }
+#   pf_fail "<what is wrong, and why it matters>" "<one step: what to do>"
+# Every FAIL is also kept for pf_summary, which ends a failed preflight with a
+# numbered list - one line of what, one "Do this:" line each - instead of
+# leaving the reader to scroll back through PASS lines to find them.
+PF_FAILURES=()
+pf_pass() { printf '%sPASS%s  %s\n' "$_c_grn" "$_c_off" "$1"; _log_line PASS "$1"; return 0; }
+pf_fail() {
+  printf '%sFAIL%s  %s\n' "$_c_red" "$_c_off" "$1"
+  [ -z "${2:-}" ] || printf '      Do this: %s\n' "$2"
+  _log_line FAIL "$1${2:+ | Do this: $2}"
+  PF_FAILURES+=("$1"$'\x1f'"${2:-}")
+  return 1
+}
+pf_warn() { printf '%sWARN%s  %s\n' "$_c_yel" "$_c_off" "$1"; _log_line WARN "$1"; return 0; }
+pf_reset() { PF_FAILURES=(); }
+
+# pf_summary — the numbered list of every FAIL since the last pf_reset.
+pf_summary() {
+  local n=0 entry what todo
+  [ "${#PF_FAILURES[@]}" -gt 0 ] || return 0
+  printf '\n%sPreflight found %d problem(s):%s\n' "$_c_red" "${#PF_FAILURES[@]}" "$_c_off"
+  for entry in "${PF_FAILURES[@]}"; do
+    n=$((n + 1))
+    what="${entry%%$'\x1f'*}"
+    todo="${entry#*$'\x1f'}"
+    printf '  %d. %s\n' "$n" "$what"
+    printf '     Do this: %s\n' "${todo:-see the message above}"
+  done
+}
 
 # die "message" ["remediation text"]
 # Never leave a half-explained failure: always say what to do next, then halt.

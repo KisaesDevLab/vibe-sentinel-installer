@@ -14,7 +14,8 @@ preflight_smtp() {
   rcpt="$(config_get '.firm.qi_email')"
 
   if [ -z "$host" ] || [ -z "$rcpt" ]; then
-    pf_fail "SMTP host or QI email missing from the wizard answers — cannot send the test message."
+    pf_fail "The SMTP host or the QI email is missing from the saved answers." \
+      "sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure smtp"
     return 1
   fi
   [ -n "$from" ] || from="$user"
@@ -28,7 +29,8 @@ preflight_smtp() {
       pf_pass "SMTP relay $host:$port accepted the connection and login (read-only check: no test message sent)."
       return 0
     fi
-    pf_fail "Could not connect and log in to $host:$port. Check host, port (587 STARTTLS / 465 TLS), username, and password. Fix them with: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure smtp"
+    pf_fail "Could not connect and log in to $host:$port." \
+      "Check the host, port (587 STARTTLS or 465 TLS), username and password, then: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure smtp"
     return 1
   fi
 
@@ -60,6 +62,7 @@ preflight_smtp() {
     return 0
   fi
   rm -f "$msg"
-  pf_fail "Could not send a test message through $host:$port. Check host, port (587 STARTTLS / 465 TLS), username, and password. Vaultwarden invites and alert email will not work until this passes."
+  pf_fail "Could not send a test message through $host:$port. Vaultwarden invites and alert email will not work until this passes." \
+      "Check the host, port (587 STARTTLS or 465 TLS), username and password with your email provider, then: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure smtp"
   return 1
 }
