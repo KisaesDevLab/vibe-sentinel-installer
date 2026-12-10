@@ -237,6 +237,23 @@ for m in $(excluded_security_six "$SELECTED_MODULES"); do
 done
 
 # Office subnets from a --config file get the same check the wizard makes.
+# Without a terminal (the console's Set up Sentinel button), a subnet written
+# with host bits set (192.168.1.5/24) has one meaning; use its network
+# address and say so, instead of stopping the install over it.
+if [ "$PREFLIGHT_ONLY" -ne 1 ] && { [ "$UNATTENDED" -eq 1 ] || [ ! -t 0 ]; }; then
+  fixed_subnets=""; subnets_changed=0
+  for cidr in $(config_get '.firm.onsite_subnets | join(" ")'); do
+    rc=0; net="$(cidr_check "$cidr")" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      log_warn "Office subnet $cidr has host bits set; using its network address $net."
+      cidr="$net"; subnets_changed=1
+    fi
+    fixed_subnets="$fixed_subnets,$cidr"
+  done
+  if [ "$subnets_changed" -eq 1 ]; then
+    cfg_update '.firm.onsite_subnets = ($s | split(",")) | .firm.onsite_subnets_csv = $s' --arg s "${fixed_subnets#,}"
+  fi
+fi
 subnet_problems="$(subnets_problems "$(config_get '.firm.onsite_subnets | join(",")')")"
 if [ -n "$subnet_problems" ]; then
   if [ "$PREFLIGHT_ONLY" -eq 1 ]; then

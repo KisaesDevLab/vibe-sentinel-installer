@@ -41,4 +41,19 @@ test_every_preflight_fail_has_a_step() {
   assert_eq "" "$missing" "pf_fail without a Do this step"
 }
 
+test_a_real_preflight_failure_reaches_the_summary() {
+  # The way install.sh's run_preflight calls a check: sourced, then called
+  # in this shell, so its FAILs land in PF_FAILURES.
+  # shellcheck source=preflight/dns.sh
+  . "$INSTALLER_ROOT/preflight/dns.sh"
+  write_config '{"firm":{}}'
+  pf_reset
+  preflight_dns >/dev/null 2>&1 || true
+  local out
+  out="$(pf_summary)"
+  assert_contains "$out" "Preflight found 1 problem(s):"
+  assert_contains "$out" "  1. No firm domain in the saved answers"
+  assert_contains "$out" "--reconfigure cloudflare"
+}
+
 run_tests
