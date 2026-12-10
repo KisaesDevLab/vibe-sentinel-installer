@@ -17,6 +17,8 @@ WIZARD_SECTIONS="firm modules cloudflare vibe-auth smtp subnets options"
 # The checks the wizard runs at the prompt are the preflight's own.
 # shellcheck source=preflight/cloudflare.sh
 . "$INSTALLER_ROOT/preflight/cloudflare.sh"
+# shellcheck source=preflight/identity.sh
+. "$INSTALLER_ROOT/preflight/identity.sh"
 
 # ---------------------------------------------------------------------------
 # Prompt helpers
@@ -331,11 +333,33 @@ wizard_identity() {
   hr
   echo "Sentinel signs staff in through the firm's Vibe Auth single sign-on and"
   echo "deploys no identity provider of its own; Vibe Auth must already be installed."
-  local vibe_auth_url authentik_api_token
+  local vibe_auth_url authentik_api_token answer
   ask vibe_auth_url "Vibe Auth base URL (the appliance host that serves /auth/ and /vibe-auth/, e.g. https://apps.example-cpa.com)" \
     "$(config_get '.identity.vibe_auth_url')"
   vibe_auth_url="${vibe_auth_url%/}"
-  ask_secret_optional authentik_api_token "Authentik API token for directory read + NetBird provider setup (blank to skip; input hidden)"
+
+  # Checked now, not at the end: Enter re-checks (for a Vibe Auth that is
+  # still starting), a new URL replaces it, "skip" goes on.
+  while [ "${WIZARD_SKIP_CHECKS:-0}" != "1" ]; do
+    echo "Checking Vibe Auth..."
+    vibe_auth_check "$vibe_auth_url" && break
+    read -r -p "Fix it and press Enter to check again, type a different URL, or type skip to go on (the install will stop at preflight): " answer
+    case "$answer" in
+      skip|SKIP) log_warn "Vibe Auth not verified; preflight will check it again."; break ;;
+      "") : ;;
+      *) vibe_auth_url="${answer%/}" ;;
+    esac
+  done
+
+  echo ""
+  authentik_token_instructions "$SELECTED_MODULES"
+  while true; do
+    ask_secret_optional authentik_api_token "Authentik API token (blank to skip; input hidden)"
+    [ -n "$authentik_api_token" ] || break
+    [ "${WIZARD_SKIP_CHECKS:-0}" = "1" ] && break
+    vibe_auth_token_check "$vibe_auth_url" "$authentik_api_token" && break
+    echo "  Paste a corrected token, or press Enter to leave it blank."
+  done
   AK_TOKEN="$authentik_api_token" cfg_update '.identity.vibe_auth_url = $u | .identity.authentik_api_token = env.AK_TOKEN' \
     --arg u "$vibe_auth_url"
 }
