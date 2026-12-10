@@ -3,8 +3,18 @@
 # no dialog dependency). Collects every §2.6 firm-supplied input plus module
 # selection and writes /etc/vibe-sentinel/config.json (600).
 #
-# Sourced by install.sh; entry point: run_wizard
+# One function per section, each writing its own part of the config, so a
+# single section can be asked again (install.sh --reconfigure <section>)
+# without re-typing the rest. Sections run in the order a person can answer
+# them: modules come before Cloudflare and Vibe Auth, because which token
+# permissions are needed depends on which modules are on.
+#
+# Sourced by install.sh; entry points: run_wizard, run_wizard_section
 # shellcheck shell=bash
+# jq filters below name their $variables inside single quotes on purpose.
+# shellcheck disable=SC2016
+
+WIZARD_SECTIONS="firm modules cloudflare vibe-auth smtp subnets options"
 
 # ---------------------------------------------------------------------------
 # Prompt helpers
@@ -83,70 +93,79 @@ ask_choice_default() { # var-name "Prompt" default option1 option2 ...
 
 hr() { printf '%s\n' "--------------------------------------------------------------------"; }
 
-# ---------------------------------------------------------------------------
-# Wizard
-# ---------------------------------------------------------------------------
-run_wizard() {
-  hr
-  echo "Vibe Sentinel — Firm Setup Wizard"
-  echo "Everything asked here is required for a first-time-right install (§2.6)."
-  echo "Nothing is pulled or started until preflight passes on these answers."
-  hr
+# cfg_update <jq-filter> [jq args...] — apply a filter to the config in place,
+# mode 600. Secrets go in through the environment (env.NAME in the filter),
+# never as --arg, which every local user can read in `ps`.
+cfg_update() {
+  local filter="$1"; shift
+  local tmp
+  tmp="$(mktemp)"
+  if jq "$@" "$filter" "$SENTINEL_CONFIG" >"$tmp"; then
+    mv "$tmp" "$SENTINEL_CONFIG"
+    chmod 600 "$SENTINEL_CONFIG"
+  else
+    rm -f "$tmp"
+    die "Could not update $SENTINEL_CONFIG." "Check that it is valid JSON: jq . $SENTINEL_CONFIG"
+  fi
+}
 
-  # ---- Firm identity ------------------------------------------------------
+# The fields no section asks about. A first run starts from these; a re-run
+# keeps every saved answer (they become the prompts' defaults) and only fills
+# in what is missing.
+wizard_init_config() {
+  mkdir -p "$SENTINEL_ETC"
+  local base
+  base="$(jq -n '{
+      schema_version: 1,
+      generated_at: (now | todate),
+      firm: {},
+      cloudflare: {},
+      identity: {},
+      smtp: {},
+      modules: {
+        selected: ["core"],
+        compensating_controls: {},
+        ai:   { mode: "local" },
+        keys: { vaultwarden_mode: "tunnel", events_days_retain: 1095 },
+        mesh: {
+          relay_enabled: false,
+          relay_note: "Direct-only by default. Enable only after a failed NAT test with QI consent (Decision 17); enabling is a logged, QI-approved change recorded in the risk assessment."
+        }
+      },
+      external_port_check: {},
+      retention: { hot_days: 30, warm_days: 365, archive_years: 3 },
+      backup: { restic_repository: "/var/lib/vibe-sentinel/restic-repo" },
+      network: { mesh_bind_ip: "127.0.0.1" },
+      preflight: { falco_privileged_fallback: false }
+    }')"
+  if [ -s "$SENTINEL_CONFIG" ] && jq -e . "$SENTINEL_CONFIG" >/dev/null 2>&1; then
+    cfg_update '$base * .' --argjson base "$base"
+  else
+    ( umask 077; printf '%s\n' "$base" >"$SENTINEL_CONFIG" )
+    chmod 600 "$SENTINEL_CONFIG"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Sections
+# ---------------------------------------------------------------------------
+wizard_firm() {
+  hr
   local firm_name firm_state qi_name qi_email consumer_count agent_count timezone
-  ask firm_name      "Firm legal name"
-  ask firm_state     "Firm home state (2-letter, e.g. MO)"
-  ask qi_name        "Qualified Individual (QI) full name"
-  ask qi_email       "QI email address"
-  ask consumer_count "Estimated number of consumers whose information the firm maintains (drives the 314.6 exemption computation)" "1000"
-  ask agent_count    "How many endpoints (servers + workstations) will run a Sentinel agent? (drives disk sizing)" "10"
-  ask_optional timezone "Firm timezone (IANA)" "America/Chicago"
+  ask firm_name      "Firm legal name" "$(config_get '.firm.legal_name')"
+  ask firm_state     "Firm home state (2-letter, e.g. MO)" "$(config_get '.firm.state')"
+  ask qi_name        "Qualified Individual (QI) full name" "$(config_get '.firm.qi_name')"
+  ask qi_email       "QI email address" "$(config_get '.firm.qi_email')"
+  ask consumer_count "Estimated number of consumers whose information the firm maintains (drives the 314.6 exemption computation)" "$(config_get '.firm.consumer_count_estimate' 1000)"
+  ask agent_count    "How many endpoints (servers + workstations) will run a Sentinel agent? (drives disk sizing)" "$(config_get '.firm.agent_count_estimate' 10)"
+  ask_optional timezone "Firm timezone (IANA)" "$(config_get '.firm.timezone' 'America/Chicago')"
+  cfg_update '.firm += {legal_name: $n, state: $s, qi_name: $qn, qi_email: $qe,
+                        consumer_count_estimate: $cc, agent_count_estimate: $ac, timezone: $tz}' \
+    --arg n "$firm_name" --arg s "$firm_state" --arg qn "$qi_name" --arg qe "$qi_email" \
+    --argjson cc "$consumer_count" --argjson ac "$agent_count" --arg tz "$timezone"
+}
 
-  # ---- Domain + Cloudflare ------------------------------------------------
-  hr
-  echo "Sentinel publishes its hostnames under a domain on Cloudflare"
-  echo "(the firm's own, or a Kisaes-provided <firm>.vibesentinel.app subzone)."
-  local domain cf_token
-  ask domain "Firm domain on Cloudflare (e.g. example-cpa.com)"
-  echo "Create an API token with: Zone DNS:Edit, Cloudflare Tunnel:Edit,"
-  echo "Access Apps and Policies:Edit, Zone WAF:Edit, Zone Settings:Edit."
-  ask_secret cf_token "Cloudflare API token (input hidden)"
-
-  # ---- Identity (Decision 27) ---------------------------------------------
-  hr
-  echo "Sentinel signs staff in through the firm's Vibe Auth single sign-on and"
-  echo "deploys no identity provider of its own; Vibe Auth must already be installed."
-  local vibe_auth_url authentik_api_token
-  ask vibe_auth_url "Vibe Auth base URL (the appliance host that serves /auth/ and /vibe-auth/, e.g. https://apps.example-cpa.com)"
-  vibe_auth_url="${vibe_auth_url%/}"
-  ask_secret_optional authentik_api_token "Authentik API token for directory read + NetBird provider setup (blank to skip; input hidden)"
-
-  # ---- SMTP ---------------------------------------------------------------
-  hr
-  echo "SMTP relay — required for Vaultwarden invites and email alerts."
-  echo "A test message will be sent during preflight."
-  local smtp_host smtp_port smtp_user smtp_pass smtp_from
-  ask smtp_host "SMTP host"
-  ask smtp_port "SMTP port" "587"
-  ask_optional smtp_user "SMTP username (blank if unauthenticated relay)"
-  smtp_pass=""
-  [ -n "$smtp_user" ] && ask_secret smtp_pass "SMTP password (input hidden)"
-  ask_optional smtp_from "From address" "sentinel@$domain"
-
-  # ---- Operational windows and geography ---------------------------------
-  hr
-  local staff_countries business_hours backup_window maint_window onsite_subnets
-  ask staff_countries "Staff countries (comma-separated ISO codes; used for geo alerting)" "US"
-  ask business_hours  "Business hours (local, HH:MM-HH:MM)" "08:00-18:00"
-  ask backup_window   "Backup window (HH:MM-HH:MM; backup activity inside it is not alerted)" "01:00-03:00"
-  ask maint_window    "Maintenance window (e.g. Sun 22:00-24:00)" "Sun 22:00-24:00"
-  echo "On-site subnets label each print job as on-premises or not in the audit"
-  echo "log, and scope the printer-isolation firewall rules. Every job prints on"
-  echo "submission; there is no hold and no PIN."
-  ask onsite_subnets  "Firm on-premises subnets (comma-separated CIDRs)" "192.168.1.0/24"
-
-  # ---- Module selection ---------------------------------------------------
+wizard_modules() {
   hr
   echo "Module selection. core is required. runtime/edge/mesh/keys/pulse/print"
   echo "default ON; scan defaults OFF; ai defaults to local inference."
@@ -183,16 +202,6 @@ run_wizard() {
   done
   modules="$modules ai"
 
-  # ---- AI mode ------------------------------------------------------------
-  hr
-  local ai_mode="local"
-  echo "AI summarization runs locally (vibellm via Vibe AI Router) by default."
-  echo "Cloud Anthropic is opt-in, receives alert METADATA only (never raw"
-  echo "events), and every call is written to the §7216 disclosure log."
-  if ask_yesno "Enable OPTIONAL cloud Anthropic summarization (metadata only, logged as disclosure)?" n; then
-    ai_mode="cloud_optin"
-  fi
-
   # ---- Vaultwarden mode (only if keys enabled) ----------------------------
   local vw_mode="tunnel"
   if printf '%s' "$modules" | grep -qw keys; then
@@ -207,14 +216,94 @@ run_wizard() {
     echo "              so phones and home machines work without the mesh client."
     echo "  mesh_only — no public hostname; every device (including phones) runs"
     echo "              the NetBird client."
-    local vw_default="tunnel"
     if appliance_caddy_present; then
       echo ""
       echo "  This host runs the Vibe Appliance: its Caddy (vibe-caddy) already uses"
       echo "  port 443, and mesh_only needs that port for Vaultwarden. Pick tunnel"
       echo "  here, or run Sentinel on its own host if you need mesh_only."
     fi
-    ask_choice_default vw_mode "Choose the Vaultwarden mode (recorded on the firm record and in the risk assessment):" "$vw_default" tunnel mesh_only
+    ask_choice_default vw_mode "Choose the Vaultwarden mode (recorded on the firm record and in the risk assessment):" \
+      "$(config_get '.modules.keys.vaultwarden_mode' tunnel)" tunnel mesh_only
+  fi
+
+  cfg_update '.modules.selected = ($m | split(" ")) | .modules.compensating_controls = $cc
+              | .modules.keys.vaultwarden_mode = $vw' \
+    --arg m "$modules" --argjson cc "$comp_controls" --arg vw "$vw_mode"
+  SELECTED_MODULES="$modules"
+  export SELECTED_MODULES
+}
+
+wizard_cloudflare() {
+  hr
+  echo "Sentinel publishes its hostnames under a domain on Cloudflare"
+  echo "(the firm's own, or a Kisaes-provided <firm>.vibesentinel.app subzone)."
+  local domain cf_token
+  ask domain "Firm domain on Cloudflare (e.g. example-cpa.com)" "$(config_get '.firm.domain')"
+  echo "Create an API token with: Zone DNS:Edit, Cloudflare Tunnel:Edit,"
+  echo "Access Apps and Policies:Edit, Zone WAF:Edit, Zone Settings:Edit."
+  ask_secret cf_token "Cloudflare API token (input hidden)"
+  CF_TOKEN="$cf_token" cfg_update '.firm.domain = $d | .cloudflare.api_token = env.CF_TOKEN' --arg d "$domain"
+}
+
+wizard_identity() {
+  hr
+  echo "Sentinel signs staff in through the firm's Vibe Auth single sign-on and"
+  echo "deploys no identity provider of its own; Vibe Auth must already be installed."
+  local vibe_auth_url authentik_api_token
+  ask vibe_auth_url "Vibe Auth base URL (the appliance host that serves /auth/ and /vibe-auth/, e.g. https://apps.example-cpa.com)" \
+    "$(config_get '.identity.vibe_auth_url')"
+  vibe_auth_url="${vibe_auth_url%/}"
+  ask_secret_optional authentik_api_token "Authentik API token for directory read + NetBird provider setup (blank to skip; input hidden)"
+  AK_TOKEN="$authentik_api_token" cfg_update '.identity.vibe_auth_url = $u | .identity.authentik_api_token = env.AK_TOKEN' \
+    --arg u "$vibe_auth_url"
+}
+
+wizard_smtp() {
+  hr
+  echo "SMTP relay — required for Vaultwarden invites and email alerts."
+  echo "A test message will be sent during preflight."
+  local smtp_host smtp_port smtp_user smtp_pass smtp_from domain
+  domain="$(config_get '.firm.domain')"
+  ask smtp_host "SMTP host" "$(config_get '.smtp.host')"
+  ask smtp_port "SMTP port" "$(config_get '.smtp.port' 587)"
+  ask_optional smtp_user "SMTP username (blank if unauthenticated relay)" "$(config_get '.smtp.username')"
+  smtp_pass=""
+  [ -n "$smtp_user" ] && ask_secret smtp_pass "SMTP password (input hidden)"
+  ask_optional smtp_from "From address" "$(config_get '.smtp.from' "sentinel@$domain")"
+  SMTP_PASS="$smtp_pass" cfg_update '.smtp = {host: $h, port: $p, username: $u, password: env.SMTP_PASS, from: $f}' \
+    --arg h "$smtp_host" --arg p "$smtp_port" --arg u "$smtp_user" --arg f "$smtp_from"
+}
+
+wizard_subnets() {
+  hr
+  local staff_countries business_hours backup_window maint_window onsite_subnets
+  ask staff_countries "Staff countries (comma-separated ISO codes; used for geo alerting)" \
+    "$(config_get '.firm.staff_countries | join(",")' US)"
+  ask business_hours  "Business hours (local, HH:MM-HH:MM)" "$(config_get '.firm.business_hours' '08:00-18:00')"
+  ask backup_window   "Backup window (HH:MM-HH:MM; backup activity inside it is not alerted)" "$(config_get '.firm.backup_window' '01:00-03:00')"
+  ask maint_window    "Maintenance window (e.g. Sun 22:00-24:00)" "$(config_get '.firm.maintenance_window' 'Sun 22:00-24:00')"
+  echo "On-site subnets label each print job as on-premises or not in the audit"
+  echo "log, and scope the printer-isolation firewall rules. Every job prints on"
+  echo "submission; there is no hold and no PIN."
+  ask onsite_subnets  "Firm on-premises subnets (comma-separated CIDRs)" "$(config_get '.firm.onsite_subnets_csv' '192.168.1.0/24')"
+  cfg_update '.firm += {
+      staff_countries: ($sc | split(",") | map(gsub("^\\s+|\\s+$";"") | ascii_upcase)),
+      business_hours: $bh, backup_window: $bw, maintenance_window: $mw,
+      onsite_subnets: ($os | split(",") | map(gsub("^\\s+|\\s+$";""))),
+      onsite_subnets_csv: $os }' \
+    --arg sc "$staff_countries" --arg bh "$business_hours" --arg bw "$backup_window" \
+    --arg mw "$maint_window" --arg os "$onsite_subnets"
+}
+
+wizard_options() {
+  # ---- AI mode ------------------------------------------------------------
+  hr
+  local ai_mode="local"
+  echo "AI summarization runs locally (vibellm via Vibe AI Router) by default."
+  echo "Cloud Anthropic is opt-in, receives alert METADATA only (never raw"
+  echo "events), and every call is written to the §7216 disclosure log."
+  if ask_yesno "Enable OPTIONAL cloud Anthropic summarization (metadata only, logged as disclosure)?" n; then
+    ai_mode="cloud_optin"
   fi
 
   # ---- External port-check choice (Decision 13) ---------------------------
@@ -229,7 +318,7 @@ run_wizard() {
   ask_choice portcheck "External port-check method:" kisaes-prober-optin self-worker
 
   # ---- NetBird relay stance (informational; stays OFF) --------------------
-  if printf '%s' "$modules" | grep -qw mesh; then
+  if module_selected mesh; then
     hr
     echo "NetBird relay: Sentinel ships DIRECT-ONLY — zero inbound ports."
     echo "The relay (one UDP port, 3478) is NOT enabled now. It can be enabled"
@@ -242,89 +331,50 @@ run_wizard() {
   # ---- Retention ----------------------------------------------------------
   hr
   local archive_years
-  ask archive_years "Cold archive retention in years (3 default; firms may align to 7-year tax retention)" "3"
+  ask archive_years "Cold archive retention in years (3 default; firms may align to 7-year tax retention)" \
+    "$(config_get '.retention.archive_years' 3)"
 
-  # ---- Write config -------------------------------------------------------
-  mkdir -p "$SENTINEL_ETC"
-  local staff_countries_json onsite_json
-  staff_countries_json="$(printf '%s' "$staff_countries" | jq -R 'split(",") | map(gsub("^\\s+|\\s+$";"") | ascii_upcase)')"
-  onsite_json="$(printf '%s' "$onsite_subnets" | jq -R 'split(",") | map(gsub("^\\s+|\\s+$";""))')"
+  cfg_update '.modules.ai.mode = $ai
+              | .external_port_check = {method: $pc, consented_at: (now | todate)}
+              | .retention.archive_years = $ay' \
+    --arg ai "$ai_mode" --arg pc "$portcheck" --argjson ay "$archive_years"
+}
 
-  ( umask 077
-    jq -n \
-      --arg firm_name "$firm_name" \
-      --arg firm_state "$firm_state" \
-      --arg qi_name "$qi_name" \
-      --arg qi_email "$qi_email" \
-      --argjson consumer_count "$consumer_count" \
-      --argjson agent_count "$agent_count" \
-      --arg timezone "$timezone" \
-      --arg domain "$domain" \
-      --arg cf_token "$cf_token" \
-      --arg vibe_auth_url "$vibe_auth_url" \
-      --arg authentik_api_token "$authentik_api_token" \
-      --arg smtp_host "$smtp_host" \
-      --arg smtp_port "$smtp_port" \
-      --arg smtp_user "$smtp_user" \
-      --arg smtp_pass "$smtp_pass" \
-      --arg smtp_from "$smtp_from" \
-      --argjson staff_countries "$staff_countries_json" \
-      --arg business_hours "$business_hours" \
-      --arg backup_window "$backup_window" \
-      --arg maint_window "$maint_window" \
-      --argjson onsite_subnets "$onsite_json" \
-      --arg onsite_csv "$onsite_subnets" \
-      --arg modules "$modules" \
-      --argjson comp_controls "$comp_controls" \
-      --arg ai_mode "$ai_mode" \
-      --arg vw_mode "$vw_mode" \
-      --arg portcheck "$portcheck" \
-      --argjson archive_years "$archive_years" \
-      '{
-        schema_version: 1,
-        generated_at: (now | todate),
-        firm: {
-          legal_name: $firm_name,
-          state: $firm_state,
-          qi_name: $qi_name,
-          qi_email: $qi_email,
-          consumer_count_estimate: $consumer_count,
-          agent_count_estimate: $agent_count,
-          timezone: $timezone,
-          domain: $domain,
-          staff_countries: $staff_countries,
-          business_hours: $business_hours,
-          backup_window: $backup_window,
-          maintenance_window: $maint_window,
-          onsite_subnets: $onsite_subnets,
-          onsite_subnets_csv: $onsite_csv
-        },
-        cloudflare: { api_token: $cf_token },
-        identity: { vibe_auth_url: $vibe_auth_url, authentik_api_token: $authentik_api_token },
-        smtp: {
-          host: $smtp_host, port: $smtp_port, username: $smtp_user,
-          password: $smtp_pass, from: $smtp_from
-        },
-        modules: {
-          selected: ($modules | split(" ")),
-          compensating_controls: $comp_controls,
-          ai:   { mode: $ai_mode },
-          keys: { vaultwarden_mode: $vw_mode, events_days_retain: 1095 },
-          mesh: {
-            relay_enabled: false,
-            relay_note: "Direct-only by default. Enable only after a failed NAT test with QI consent (Decision 17); enabling is a logged, QI-approved change recorded in the risk assessment."
-          }
-        },
-        external_port_check: { method: $portcheck, consented_at: (now | todate) },
-        retention: { hot_days: 30, warm_days: 365, archive_years: $archive_years },
-        backup: { restic_repository: "/var/lib/vibe-sentinel/restic-repo" },
-        network: { mesh_bind_ip: "127.0.0.1" },
-        preflight: { falco_privileged_fallback: false }
-      }' >"$SENTINEL_CONFIG"
-  )
-  chmod 600 "$SENTINEL_CONFIG"
+# ---------------------------------------------------------------------------
+# Entry points
+# ---------------------------------------------------------------------------
+run_wizard() {
+  hr
+  echo "Vibe Sentinel — Firm Setup Wizard"
+  echo "Everything asked here is required for a first-time-right install (§2.6)."
+  echo "Nothing is pulled or started until preflight passes on these answers."
+  wizard_init_config
+  wizard_firm
+  wizard_modules
+  wizard_cloudflare
+  wizard_identity
+  wizard_smtp
+  wizard_subnets
+  wizard_options
+  cfg_update '.generated_at = (now | todate)'
   log_ok "Firm configuration written to $SENTINEL_CONFIG (mode 600)"
+}
 
-  SELECTED_MODULES="$modules"
+# run_wizard_section <name> — ask one section again against the saved config.
+run_wizard_section() {
+  [ -f "$SENTINEL_CONFIG" ] || die "No saved configuration at $SENTINEL_CONFIG to change." \
+    "Run the full install first: sudo bash install.sh"
+  SELECTED_MODULES="$(config_get '.modules.selected | join(" ")')"
   export SELECTED_MODULES
+  case "$1" in
+    firm)       wizard_firm ;;
+    modules)    wizard_modules ;;
+    cloudflare) wizard_cloudflare ;;
+    vibe-auth)  wizard_identity ;;
+    smtp)       wizard_smtp ;;
+    subnets)    wizard_subnets ;;
+    options)    wizard_options ;;
+    *) die "Unknown section '$1'." "Sections you can re-ask: $WIZARD_SECTIONS" ;;
+  esac
+  log_ok "Saved the '$1' answers to $SENTINEL_CONFIG"
 }
