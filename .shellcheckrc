@@ -7,3 +7,6 @@ source-path=SCRIPTDIR/..
 source-path=SCRIPTDIR/../..
 # jq, awk and python filters name their own $variables inside single quotes.
 disable=SC2016
+# A && B || C used as a guard ("[ -n x ] && do_it || true"). Ubuntu 24.04's
+# shellcheck 0.9 (CI's) flags it; 0.10 and later do not, for these uses.
+disable=SC2015
