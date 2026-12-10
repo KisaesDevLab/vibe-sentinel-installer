@@ -16,7 +16,12 @@ preflight_timesync() {
       pf_pass "Time sync active via systemd-timesyncd (NTPSynchronized=yes)."
       return 0
     fi
-    # Not synchronized — try enabling timesyncd before failing.
+    # Not synchronized — try enabling timesyncd before failing (not in a
+    # read-only preflight, which changes nothing).
+    if [ "${PREFLIGHT_READ_ONLY:-0}" = "1" ]; then
+      pf_fail "The clock is not NTP-synchronized. A normal install enables systemd-timesyncd; to do it now: sudo timedatectl set-ntp true"
+      return 1
+    fi
     log "Clock not NTP-synchronized — enabling systemd-timesyncd."
     systemctl enable --now systemd-timesyncd >/dev/null 2>&1 || true
     timedatectl set-ntp true >/dev/null 2>&1 || true

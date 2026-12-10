@@ -4,6 +4,8 @@
 #   curl -fsSL https://get.vibesentinel.app/install.sh | bash
 #   # or, from a checkout:
 #   sudo bash install.sh [--modules core,runtime,edge,...] [--unattended --config firm.json]
+#   sudo bash install.sh --preflight-only          # check the saved answers; change nothing
+#   sudo bash install.sh --reconfigure cloudflare  # re-ask one section, then continue
 #
 # Flow: parse args → require root → host preflight → wizard (or config file)
 # → credential preflight (Cloudflare scopes, SMTP, DNS, Vibe Auth reachability)
@@ -67,34 +69,82 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 UNATTENDED=0
 CONFIG_FILE=""
 CLI_MODULES=""
+PREFLIGHT_ONLY=0
+RECONFIGURE=""
 
 usage() {
   cat <<'EOF'
 Vibe Sentinel installer
 
 Options:
-  --modules <list>    Comma-separated module list (core is always included).
-                      Modules: core runtime edge mesh keys pulse print scan ai
-  --unattended        No prompts; requires --config.
-  --config <file>     Pre-answered firm config JSON (same shape the wizard writes).
-  --help              This text.
+  --modules <list>        Comma-separated module list (core is always included).
+                          Modules: core runtime edge mesh keys pulse print scan ai
+                          With it, the wizard asks no per-module questions.
+  --unattended            No prompts; requires --config.
+  --config <file>         Pre-answered firm config JSON (same shape the wizard writes).
+  --preflight-only        Run every check against the saved answers
+                          (/etc/vibe-sentinel/config.json, or --config) and stop.
+                          Installs, starts, sends and writes nothing.
+  --reconfigure <list>    Ask one or more wizard sections again, keep the other
+                          saved answers, then continue. Sections:
+                          firm modules cloudflare vibe-auth smtp subnets options
+  --help                  This text.
 EOF
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --modules)    CLI_MODULES="${2:?--modules needs a value}"; shift 2 ;;
-    --modules=*)  CLI_MODULES="${1#*=}"; shift ;;
-    --unattended) UNATTENDED=1; shift ;;
-    --config)     CONFIG_FILE="${2:?--config needs a value}"; shift 2 ;;
-    --config=*)   CONFIG_FILE="${1#*=}"; shift ;;
-    --help|-h)    usage; exit 0 ;;
+    --modules)        CLI_MODULES="${2:?--modules needs a value}"; shift 2 ;;
+    --modules=*)      CLI_MODULES="${1#*=}"; shift ;;
+    --unattended)     UNATTENDED=1; shift ;;
+    --config)         CONFIG_FILE="${2:?--config needs a value}"; shift 2 ;;
+    --config=*)       CONFIG_FILE="${1#*=}"; shift ;;
+    --preflight-only) PREFLIGHT_ONLY=1; shift ;;
+    --reconfigure)    RECONFIGURE="${2:?--reconfigure needs a section}"; shift 2 ;;
+    --reconfigure=*)  RECONFIGURE="${1#*=}"; shift ;;
+    --help|-h)        usage; exit 0 ;;
     *) die "Unknown argument: $1" "Run with --help for usage." ;;
   esac
 done
 
+for section in $(printf '%s' "$RECONFIGURE" | tr ',' ' '); do
+  case " $WIZARD_SECTIONS " in
+    *" $section "*) : ;;
+    *) die "Unknown section '$section' for --reconfigure." "Sections: $WIZARD_SECTIONS" ;;
+  esac
+done
+
 require_root
-mkdir -p "$SENTINEL_ETC"
+
+# --preflight-only changes nothing on this host or elsewhere: every preflight
+# that would install, start, set or send something checks this instead.
+if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+  export PREFLIGHT_READ_ONLY=1 CF_PROBE_READ_ONLY=1
+  log "Preflight only: checking the saved answers. Nothing is installed, started, sent or written."
+else
+  mkdir -p "$SENTINEL_ETC"
+fi
+
+# The one command to run after fixing what a failed preflight named.
+rerun_command() {
+  local cmd="sudo bash $INSTALLER_ROOT/install.sh"
+  if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+    printf '%s --preflight-only%s' "$cmd" "${CONFIG_FILE:+ --config $CONFIG_FILE}"
+  elif [ "$UNATTENDED" -eq 1 ]; then
+    # The console's Set up Sentinel button (or a scripted run): check the
+    # fix against the saved answers first, then press the button again.
+    printf '%s --preflight-only' "$cmd"
+  else
+    printf '%s%s' "$cmd" "${CLI_MODULES:+ --modules $CLI_MODULES}"
+  fi
+}
+
+# preflight_stop <phase-name> — end a failed preflight with the next step.
+preflight_stop() {
+  die "Preflight found problems ($1) — see the FAIL lines above." \
+      "Fix each FAIL, then run: $(rerun_command)
+Your answers are saved in $SENTINEL_CONFIG; a re-run offers them again."
+}
 
 # ---------------------------------------------------------------------------
 # Preflight — phase A (host facts; no firm inputs needed)
@@ -113,9 +163,9 @@ run_preflight kernel.sh    preflight_kernel    || PREFLIGHT_A_FAILED=1
 run_preflight sysctl.sh    preflight_sysctl    || PREFLIGHT_A_FAILED=1
 run_preflight auditd.sh    preflight_auditd    || PREFLIGHT_A_FAILED=1
 run_preflight timesync.sh  preflight_timesync  || PREFLIGHT_A_FAILED=1
-[ "$PREFLIGHT_A_FAILED" -eq 0 ] || \
-  die "Host preflight failed — see the FAIL lines above." \
-      "Fix each FAIL reason, then re-run. Nothing has been installed or changed beyond sysctl/auditd/timesync enablement."
+if [ "$PREFLIGHT_A_FAILED" -ne 0 ] && [ "$PREFLIGHT_ONLY" -ne 1 ]; then
+  preflight_stop "host"
+fi
 
 # ---------------------------------------------------------------------------
 # Wizard or config file
@@ -123,21 +173,37 @@ run_preflight timesync.sh  preflight_timesync  || PREFLIGHT_A_FAILED=1
 if [ -n "$CONFIG_FILE" ]; then
   [ -f "$CONFIG_FILE" ] || die "Config file not found: $CONFIG_FILE" "Pass a JSON file with the shape the wizard writes (see README)."
   jq -e . "$CONFIG_FILE" >/dev/null || die "Config file is not valid JSON: $CONFIG_FILE"
-  install -m 600 "$CONFIG_FILE" "$SENTINEL_CONFIG"
-  log_ok "Using supplied config: $CONFIG_FILE → $SENTINEL_CONFIG"
-  SELECTED_MODULES="$(jq -r '.modules.selected | join(" ")' "$SENTINEL_CONFIG")"
+  if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+    SENTINEL_CONFIG="$CONFIG_FILE"     # read it where it is; copy nothing
+  elif [ "$(realpath "$CONFIG_FILE")" != "$(realpath -m "$SENTINEL_CONFIG")" ]; then
+    install -m 600 "$CONFIG_FILE" "$SENTINEL_CONFIG"
+  fi
+  log_ok "Using supplied config: $CONFIG_FILE"
+elif [ "$PREFLIGHT_ONLY" -eq 1 ] || [ -n "$RECONFIGURE" ]; then
+  [ -s "$SENTINEL_CONFIG" ] || die "There are no saved answers at $SENTINEL_CONFIG yet." \
+    "Run the install once first: sudo bash $INSTALLER_ROOT/install.sh"
 elif [ "$UNATTENDED" -eq 1 ]; then
   die "--unattended requires --config <file>." "Run once interactively to produce /etc/vibe-sentinel/config.json, then reuse it."
+elif [ -s "$SENTINEL_CONFIG" ] && jq -e . "$SENTINEL_CONFIG" >/dev/null 2>&1 && \
+     ask_yesno "Saved answers from $(config_get '.generated_at' 'an earlier run') found in $SENTINEL_CONFIG. Use them without asking again? (n = go through the wizard; your answers are the defaults)" y; then
+  log_ok "Using the saved answers in $SENTINEL_CONFIG"
 else
   run_wizard
 fi
+
+if [ -n "$RECONFIGURE" ]; then
+  for section in $(printf '%s' "$RECONFIGURE" | tr ',' ' '); do
+    run_wizard_section "$section"
+  done
+fi
+SELECTED_MODULES="$(config_get '.modules.selected | join(" ")')"
 
 # --modules decides the module list. The wizard already used it (and asked no
 # per-module question); a --config file's own list is replaced by it here.
 if [ -n "$CLI_MODULES" ]; then
   SELECTED_MODULES="$(resolve_modules "$CLI_MODULES" "")" || \
     die "Unknown module '$SELECTED_MODULES' in --modules." "Valid modules: $ALL_MODULES"
-  cfg_update '.modules.selected = ($m | split(" "))' --arg m "$SELECTED_MODULES"
+  [ "$PREFLIGHT_ONLY" -eq 1 ] || cfg_update '.modules.selected = ($m | split(" "))' --arg m "$SELECTED_MODULES"
 fi
 SELECTED_MODULES="$(validate_module_list "${SELECTED_MODULES:-$DEFAULT_MODULES}")"
 export SELECTED_MODULES
@@ -148,10 +214,14 @@ export SELECTED_MODULES
 # modules actually left out; unattended it stops and names the config key.
 for m in $(excluded_security_six "$SELECTED_MODULES"); do
   cc="$(config_get ".modules.compensating_controls[\"$m\"]")"
+  cc_reason="No compensating control is recorded."
   if [ -n "$cc" ] && cc_reason="$(comp_control_check "$m" "$cc")"; then
     continue
   fi
-  if [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
+  if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+    pf_fail "Module '$m' is left out, and its compensating control cannot stand on the firm record: $cc_reason Fix it with: sudo bash $INSTALLER_ROOT/install.sh --reconfigure modules"
+    PREFLIGHT_A_FAILED=1
+  elif [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
     [ -z "$cc" ] || log_warn "The recorded compensating control for '$m' cannot stand on the firm record: $cc_reason"
     cc="$(ask_comp_control "$m")"
     cfg_update '.modules.compensating_controls[$m] = $c' --arg m "$m" --arg c "$cc"
@@ -167,7 +237,10 @@ done
 # Office subnets from a --config file get the same check the wizard makes.
 subnet_problems="$(subnets_problems "$(config_get '.firm.onsite_subnets | join(",")')")"
 if [ -n "$subnet_problems" ]; then
-  if [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
+  if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+    pf_fail "The office subnets are not valid: $(printf '%s' "$subnet_problems" | paste -sd ';' -). Fix them with: sudo bash $INSTALLER_ROOT/install.sh --reconfigure subnets"
+    PREFLIGHT_A_FAILED=1
+  elif [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
     printf '%s\n' "$subnet_problems" >&2
     wizard_subnets
   else
@@ -181,10 +254,9 @@ log "Modules for this install: $SELECTED_MODULES"
 hr
 
 # Persist the kernel preflight's Falco verdict into the config.
-tmp="$(mktemp)"
-jq --arg v "${FALCO_PRIVILEGED_FALLBACK:-false}" '.preflight.falco_privileged_fallback = $v' \
-  "$SENTINEL_CONFIG" >"$tmp" && mv "$tmp" "$SENTINEL_CONFIG"
-chmod 600 "$SENTINEL_CONFIG"
+if [ "$PREFLIGHT_ONLY" -ne 1 ]; then
+  cfg_update '.preflight.falco_privileged_fallback = $v' --arg v "${FALCO_PRIVILEGED_FALLBACK:-false}"
+fi
 
 # ---------------------------------------------------------------------------
 # Preflight — phase B (needs wizard answers: resources, ports, DNS, CF, SMTP,
@@ -198,12 +270,18 @@ run_preflight dns.sh        preflight_dns        || PREFLIGHT_B_FAILED=1
 run_preflight cloudflare.sh preflight_cloudflare || PREFLIGHT_B_FAILED=1
 run_preflight smtp.sh       preflight_smtp       || PREFLIGHT_B_FAILED=1
 run_preflight identity.sh   preflight_identity   || PREFLIGHT_B_FAILED=1
-[ "$PREFLIGHT_B_FAILED" -eq 0 ] || \
-  die "Preflight failed on the firm-supplied inputs — see the FAIL lines above." \
-      "Fix the token scopes / SMTP / DNS / Vibe Auth issue named above and re-run. Your wizard answers are saved in $SENTINEL_CONFIG."
 
 # Image pins: loud warning for every unpinned image; REQUIRE_PINNED_IMAGES=1
 # refuses here, before anything is generated or provisioned.
+if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+  ( check_image_pins ) || PREFLIGHT_B_FAILED=1
+  if [ "$PREFLIGHT_A_FAILED" -ne 0 ] || [ "$PREFLIGHT_B_FAILED" -ne 0 ]; then
+    preflight_stop "preflight only"
+  fi
+  log_ok "Every preflight check passed. Nothing was changed. To install: sudo bash $INSTALLER_ROOT/install.sh"
+  exit 0
+fi
+[ "$PREFLIGHT_B_FAILED" -eq 0 ] || preflight_stop "firm inputs"
 check_image_pins
 
 # ---------------------------------------------------------------------------

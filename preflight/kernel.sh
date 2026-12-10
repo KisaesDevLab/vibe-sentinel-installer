@@ -23,6 +23,7 @@ preflight_kernel() {
   fi
   pf_warn "Falling back to Falco privileged mode. This is recorded as a risk item; upgrading to a BTF-enabled kernel (any stock Ubuntu 22.04+/Debian 12 kernel has it) removes it."
   export FALCO_PRIVILEGED_FALLBACK=true
+  [ "${PREFLIGHT_READ_ONLY:-0}" = "1" ] && return 0   # report only; record nothing
   record_risk "RISK-FALCO-PRIVILEGED" \
     "Falco running privileged (no BTF kernel)" \
     "Kernel $(uname -r) lacks BTF; Falco was deployed with --privileged instead of the minimum capability set (CAP_BPF/CAP_PERFMON/CAP_SYS_RESOURCE/CAP_SYS_PTRACE). Upgrade the kernel and re-run the installer to remove this exposure."

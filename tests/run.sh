@@ -19,7 +19,7 @@ fi
 rc=0
 for f in "$here"/test_*.sh; do
   basename "$f"
-  bash "$f" || rc=1
+  bash "$f" </dev/null || rc=1
 done
 if [ "$rc" -eq 0 ]; then echo "All tests passed."; else echo "Some tests FAILED."; fi
 exit "$rc"

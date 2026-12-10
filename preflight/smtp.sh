@@ -19,6 +19,19 @@ preflight_smtp() {
   fi
   [ -n "$from" ] || from="$user"
 
+  if [ "${PREFLIGHT_READ_ONLY:-0}" = "1" ]; then
+    local -a ro=(-sS --max-time 30 -X NOOP)
+    [ -n "$user" ] && ro+=(--user "$user:$pass")
+    local ro_url="smtp://$host:$port"
+    if [ "$port" = "465" ]; then ro_url="smtps://$host:$port"; else ro+=(--ssl-reqd); fi
+    if curl "${ro[@]}" "$ro_url" >/dev/null 2>&1; then
+      pf_pass "SMTP relay $host:$port accepted the connection and login (read-only check: no test message sent)."
+      return 0
+    fi
+    pf_fail "Could not connect and log in to $host:$port. Check host, port (587 STARTTLS / 465 TLS), username, and password. Fix them with: sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure smtp"
+    return 1
+  fi
+
   local msg
   msg="$(mktemp)"
   {
