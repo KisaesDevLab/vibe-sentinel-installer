@@ -369,7 +369,7 @@ wait_healthy "Redis (sentinel-redis)" 60 \
 # 2. Certs sidecar — ACME DNS-01 wildcard must exist before mesh-only TLS services
 up sentinel-certs
 wait_healthy "Wildcard certificate (*.${DOMAIN} via ACME DNS-01)" 600 \
-  "The lego sidecar could not obtain the wildcard certificate. Check the Cloudflare token's Zone DNS:Edit scope and outbound 443 to Let's Encrypt; logs: docker compose logs sentinel-certs" \
+  "The lego sidecar could not obtain the wildcard certificate. Check the Cloudflare token's Zone DNS:Edit scope and outbound 443 to Let's Encrypt; logs: sudo docker compose -p vibe-sentinel logs sentinel-certs" \
   check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
 
 # 3. Database role + migrations + seed, then Sentinel API / web / worker.
@@ -384,10 +384,10 @@ up sentinel-api sentinel-worker sentinel-web
 # sentinel-api publishes no host port; its container healthcheck probes
 # http://127.0.0.1:4600/api/healthz from inside.
 wait_healthy "Sentinel API" 300 \
-  "sentinel-api failed its /api/healthz. In production it refuses to start without SESSION_SECRET, INGEST_TOKEN and SENTINEL_DATA_KEY; logs: docker compose logs sentinel-api" \
+  "sentinel-api failed its /api/healthz. In production it refuses to start without SESSION_SECRET, INGEST_TOKEN and SENTINEL_DATA_KEY; logs: sudo docker compose -p vibe-sentinel logs sentinel-api" \
   check_container_healthy sentinel-api
 wait_healthy "Sentinel web (nginx)" 120 \
-  "sentinel-web did not answer on :8080 — docker compose logs sentinel-web" \
+  "sentinel-web did not answer on :8080 — sudo docker compose -p vibe-sentinel logs sentinel-web" \
   check_container_healthy sentinel-web
 
 # 3b. Cloudflare Tunnel connector: publishes sentinel.<domain> and the other
@@ -395,7 +395,7 @@ wait_healthy "Sentinel web (nginx)" 120 \
 # gate is "running" — a bad token makes it exit and restart-loop.
 up cloudflared
 wait_healthy "Cloudflare Tunnel connector" 60 \
-  "cloudflared is not running. Usually the tunnel token is wrong or was revoked; logs: docker compose logs cloudflared" \
+  "cloudflared is not running. Usually the tunnel token is wrong or was revoked; logs: sudo docker compose -p vibe-sentinel logs cloudflared" \
   check_container_healthy cloudflared
 
 # 3a. Break-glass Owner (plan §2.3). This is the only credential that does not
@@ -431,29 +431,29 @@ up wazuh-indexer
 # Container health, not a host curl: the indexer answers a request without
 # credentials with 401, so a credential-less probe could never pass.
 wait_healthy "Wazuh indexer (OpenSearch)" 600 \
-  "OpenSearch did not go green. Verify vm.max_map_count=262144 (preflight set it) and free RAM; logs: docker compose logs wazuh-indexer" \
+  "OpenSearch did not go green. Verify vm.max_map_count=262144 (preflight set it) and free RAM; logs: sudo docker compose -p vibe-sentinel logs wazuh-indexer" \
   check_container_healthy wazuh-indexer
 wazuh_apply_security
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
-  "The Wazuh manager did not become healthy — check docker compose logs wazuh-manager" \
+  "The Wazuh manager did not become healthy — check sudo docker compose -p vibe-sentinel logs wazuh-manager" \
   check_container_healthy wazuh-manager
 up wazuh-dashboard
 wait_healthy "Wazuh dashboard" 420 \
-  "The Wazuh dashboard did not come up — it needs the indexer green first; logs: docker compose logs wazuh-dashboard" \
+  "The Wazuh dashboard did not come up — it needs the indexer green first; logs: sudo docker compose -p vibe-sentinel logs wazuh-dashboard" \
   check_container_healthy wazuh-dashboard
 
 # 7. ntfy
 up ntfy
 wait_healthy "ntfy push notifications" 120 \
-  "ntfy failed to start — docker compose logs ntfy" \
+  "ntfy failed to start — sudo docker compose -p vibe-sentinel logs ntfy" \
   check_container_healthy ntfy
 
 # 8. CrowdSec (edge)
 if module_selected edge; then
   up crowdsec cs-firewall-bouncer
   wait_healthy "CrowdSec LAPI" 180 \
-    "CrowdSec LAPI not answering on loopback :8080 — docker compose logs crowdsec" \
+    "CrowdSec LAPI not answering on loopback :8080 — sudo docker compose -p vibe-sentinel logs crowdsec" \
     check_http_ok "http://127.0.0.1:8080/health"
   bash "$SENTINEL_ETC/modules/edge/cloudflare-worker-bouncer.sh" || \
     log_warn "Cloudflare Worker bouncer deployment reported an issue — see modules/edge/NOTES.md; CrowdSec local blocking is active regardless."
@@ -463,7 +463,7 @@ fi
 if module_selected runtime; then
   up falco falcosidekick
   wait_healthy "Falco runtime detection" 240 \
-    "Falco failed to load its eBPF probe. If the kernel lacks BTF the installer already fell back to privileged mode; check docker compose logs falco" \
+    "Falco failed to load its eBPF probe. If the kernel lacks BTF the installer already fell back to privileged mode; check sudo docker compose -p vibe-sentinel logs falco" \
     check_container_healthy falco
 fi
 
@@ -471,7 +471,7 @@ fi
 if module_selected mesh; then
   up netbird-management netbird-signal netbird-dashboard
   wait_healthy "NetBird management/signal" 300 \
-    "NetBird management or signal failed to start — docker compose logs netbird-management netbird-signal" \
+    "NetBird management or signal failed to start — sudo docker compose -p vibe-sentinel logs netbird-management netbird-signal" \
     check_all_healthy netbird-management netbird-signal
   bash "$SENTINEL_ETC/modules/mesh/setup-cloudflare.sh"
   # NetBird authenticates directly against the firm's Authentik (Decision 29).
@@ -497,7 +497,7 @@ fi
 if module_selected keys; then
   up vaultwarden
   wait_healthy "Vaultwarden" 240 \
-    "Vaultwarden failed to start. Check DATABASE_URL and that the vaultwarden database exists; docker compose logs vaultwarden" \
+    "Vaultwarden failed to start. Check DATABASE_URL and that the vaultwarden database exists; sudo docker compose -p vibe-sentinel logs vaultwarden" \
     check_container_healthy vaultwarden
   if [ "$VW_MODE" = "tunnel" ]; then
     bash "$SENTINEL_ETC/modules/keys/tunnel-mode-setup.sh"
@@ -508,7 +508,7 @@ fi
 if module_selected pulse; then
   up uptime-kuma
   wait_healthy "Uptime Kuma" 240 \
-    "Uptime Kuma failed to start — docker compose logs uptime-kuma" \
+    "Uptime Kuma failed to start — sudo docker compose -p vibe-sentinel logs uptime-kuma" \
     check_container_healthy uptime-kuma
 fi
 
@@ -516,7 +516,7 @@ fi
 if module_selected print; then
   up vibe-printer
   wait_healthy "Vibe Print gateway" 300 \
-    "The Vibe Print gateway failed to start. The most likely cause is an empty VIBE_PRINT_SECRET - it is the app's only credential and it refuses to boot without one. Logs: docker compose logs vibe-printer" \
+    "The Vibe Print gateway failed to start. The most likely cause is an empty VIBE_PRINT_SECRET - it is the app's only credential and it refuses to boot without one. Logs: sudo docker compose -p vibe-sentinel logs vibe-printer" \
     check_container_healthy vibe-printer
 fi
 
@@ -524,7 +524,7 @@ fi
 if module_selected scan; then
   up gb-pg gb-redis gb-mqtt gvmd ospd-openvas gsa
   wait_healthy "Greenbone (gvmd + web UI)" 900 \
-    "Greenbone takes a while on first boot (feed sync). If it never comes healthy: docker compose logs gvmd gsa" \
+    "Greenbone takes a while on first boot (feed sync). If it never comes healthy: sudo docker compose -p vibe-sentinel logs gvmd gsa" \
     check_container_healthy gsa
 fi
 

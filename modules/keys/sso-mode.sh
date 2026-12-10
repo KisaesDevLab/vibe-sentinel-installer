@@ -164,7 +164,7 @@ chmod 600 "$SENTINEL_ENV_FILE"
 merge_compose
 compose_cmd up -d --force-recreate --no-deps vaultwarden
 wait_healthy "Vaultwarden" 180 \
-  "Vaultwarden did not come back healthy after the SSO change. Check: docker compose logs vaultwarden. Revert with: bash $0 off --reason \"rollback\"" \
+  "Vaultwarden did not come back healthy after the SSO change. Check: sudo docker compose -p vibe-sentinel logs vaultwarden. Revert with: bash $0 off --reason \"rollback\"" \
   check_container_healthy vaultwarden
 
 cid="$(compose_cmd ps -q vaultwarden 2>/dev/null | head -n1)"

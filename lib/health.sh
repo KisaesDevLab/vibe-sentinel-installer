@@ -23,7 +23,7 @@ wait_healthy() {
       die "Halting so you are not left with a half-built stack. Failed step: ${step}" \
           "${remediation}
 After fixing the cause, re-run the installer — it is idempotent and resumes from the failed step.
-Inspect logs with: docker compose -f ${SENTINEL_COMPOSE} --env-file ${SENTINEL_ENV_FILE} logs --tail 100"
+Inspect logs with: sudo docker compose -f ${SENTINEL_COMPOSE} --env-file ${SENTINEL_ENV_FILE} logs --tail 100"
     fi
     sleep 5
   done

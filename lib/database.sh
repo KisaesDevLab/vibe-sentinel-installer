@@ -77,7 +77,7 @@ ensure_app_db_role() {
     "GRANT USAGE ON SCHEMA public TO sentinel_app;" \
   | compose_cmd exec -T sentinel-db psql -q -v ON_ERROR_STOP=1 -U "$owner" -d sentinel >/dev/null \
     || die "Could not create or update the sentinel_app database role." \
-         "Check that sentinel-db is running: docker compose -f $SENTINEL_COMPOSE logs sentinel-db"
+         "Check that sentinel-db is running: sudo docker compose -f $SENTINEL_COMPOSE logs sentinel-db"
   log_ok "Database role sentinel_app ready."
 }
 

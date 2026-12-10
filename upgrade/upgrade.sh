@@ -374,7 +374,7 @@ up() { compose_cmd up -d --no-deps "$@"; }
 
 up sentinel-db sentinel-redis
 wait_healthy "Postgres (sentinel-db)" 300 \
-  "Postgres did not come back after the upgrade. Restore the pre-upgrade snapshot before trying anything else; logs: docker compose logs sentinel-db" \
+  "Postgres did not come back after the upgrade. Restore the pre-upgrade snapshot before trying anything else; logs: sudo docker compose -p vibe-sentinel logs sentinel-db" \
   check_pg_ready sentinel-db sentinel
 wait_healthy "Redis (sentinel-redis)" 60 \
   "Redis did not come back — check container logs." \
@@ -382,7 +382,7 @@ wait_healthy "Redis (sentinel-redis)" 60 \
 
 up sentinel-certs
 wait_healthy "Wildcard certificate" 300 \
-  "The certs sidecar did not publish a wildcard certificate; logs: docker compose logs sentinel-certs" \
+  "The certs sidecar did not publish a wildcard certificate; logs: sudo docker compose -p vibe-sentinel logs sentinel-certs" \
   check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
 
 # Schema: nothing migrates on API boot. Role, migrations (as the owner, in a
@@ -392,61 +392,61 @@ prepare_database
 
 up sentinel-api sentinel-worker sentinel-web
 wait_healthy "Sentinel API" 420 \
-  "sentinel-api failed its /api/healthz after the upgrade; logs: docker compose logs sentinel-api" \
+  "sentinel-api failed its /api/healthz after the upgrade; logs: sudo docker compose -p vibe-sentinel logs sentinel-api" \
   check_container_healthy sentinel-api
 wait_healthy "Sentinel web (nginx)" 120 \
-  "sentinel-web did not answer on :8080 — docker compose logs sentinel-web" \
+  "sentinel-web did not answer on :8080 — sudo docker compose -p vibe-sentinel logs sentinel-web" \
   check_container_healthy sentinel-web
 up cloudflared
 wait_healthy "Cloudflare Tunnel connector" 60 \
-  "cloudflared is not running — docker compose logs cloudflared" \
+  "cloudflared is not running — sudo docker compose -p vibe-sentinel logs cloudflared" \
   check_container_healthy cloudflared
 
 up wazuh-indexer
 wait_healthy "Wazuh indexer" 600 \
-  "OpenSearch did not go green; logs: docker compose logs wazuh-indexer" \
+  "OpenSearch did not go green; logs: sudo docker compose -p vibe-sentinel logs wazuh-indexer" \
   check_container_healthy wazuh-indexer
 wazuh_apply_security
 up wazuh-manager
 wait_healthy "Wazuh manager" 420 \
-  "The Wazuh manager did not become healthy — docker compose logs wazuh-manager" \
+  "The Wazuh manager did not become healthy — sudo docker compose -p vibe-sentinel logs wazuh-manager" \
   check_container_healthy wazuh-manager
 up wazuh-dashboard
 wait_healthy "Wazuh dashboard" 420 \
-  "The Wazuh dashboard did not come up — docker compose logs wazuh-dashboard" \
+  "The Wazuh dashboard did not come up — sudo docker compose -p vibe-sentinel logs wazuh-dashboard" \
   check_container_healthy wazuh-dashboard
 
 up ntfy
-wait_healthy "ntfy" 120 "ntfy failed to start — docker compose logs ntfy" check_container_healthy ntfy
+wait_healthy "ntfy" 120 "ntfy failed to start — sudo docker compose -p vibe-sentinel logs ntfy" check_container_healthy ntfy
 
 if module_selected edge; then
   up crowdsec cs-firewall-bouncer
   wait_healthy "CrowdSec LAPI" 180 \
-    "CrowdSec LAPI not answering on loopback :8080 — docker compose logs crowdsec" \
+    "CrowdSec LAPI not answering on loopback :8080 — sudo docker compose -p vibe-sentinel logs crowdsec" \
     check_http_ok "http://127.0.0.1:8080/health"
 fi
 if module_selected runtime; then
   up falco falcosidekick
   wait_healthy "Falco runtime detection" 240 \
-    "Falco failed to load its probe — docker compose logs falco" \
+    "Falco failed to load its probe — sudo docker compose -p vibe-sentinel logs falco" \
     check_container_healthy falco
 fi
 if module_selected mesh; then
   up netbird-management netbird-signal netbird-dashboard
   wait_healthy "NetBird management/signal" 300 \
-    "NetBird management or signal failed to start — every agent's path home runs through here; docker compose logs netbird-management netbird-signal" \
+    "NetBird management or signal failed to start — every agent's path home runs through here; sudo docker compose -p vibe-sentinel logs netbird-management netbird-signal" \
     check_all_healthy netbird-management netbird-signal
 fi
 if module_selected keys; then
   up vaultwarden
   wait_healthy "Vaultwarden" 300 \
-    "Vaultwarden failed to start. Its schema migration is one-way — if this persists, restore the pre-upgrade snapshot rather than experimenting; logs: docker compose logs vaultwarden" \
+    "Vaultwarden failed to start. Its schema migration is one-way — if this persists, restore the pre-upgrade snapshot rather than experimenting; logs: sudo docker compose -p vibe-sentinel logs vaultwarden" \
     check_container_healthy vaultwarden
 fi
 if module_selected pulse; then
   up uptime-kuma
   wait_healthy "Uptime Kuma" 300 \
-    "Uptime Kuma failed to start — docker compose logs uptime-kuma" \
+    "Uptime Kuma failed to start — sudo docker compose -p vibe-sentinel logs uptime-kuma" \
     check_container_healthy uptime-kuma
 fi
 if module_selected print; then
@@ -454,13 +454,13 @@ if module_selected print; then
   # plan v1.7 §11 R26; the scanner inbox does not exist in the product.)
   up vibe-printer
   wait_healthy "Vibe Print gateway" 300 \
-    "The Vibe Print gateway failed to start — docker compose logs vibe-printer" \
+    "The Vibe Print gateway failed to start — sudo docker compose -p vibe-sentinel logs vibe-printer" \
     check_container_healthy vibe-printer
 fi
 if module_selected scan; then
   up gb-pg gb-redis gb-mqtt gvmd ospd-openvas gsa
   wait_healthy "Greenbone (gvmd + web UI)" 900 \
-    "Greenbone did not come healthy — a major version bump can force a multi-hour feed resync; logs: docker compose logs gvmd gsa" \
+    "Greenbone did not come healthy — a major version bump can force a multi-hour feed resync; logs: sudo docker compose -p vibe-sentinel logs gvmd gsa" \
     check_container_healthy gsa
 fi
 

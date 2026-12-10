@@ -160,7 +160,7 @@ wazuh_apply_security() {
       -icl -nhnv -h 127.0.0.1 \
       -cacert $T/certs/root-ca.pem -cert $T/certs/admin.pem -key $T/certs/admin-key.pem' >/dev/null 2>&1 \
   || die "securityadmin could not apply the indexer's internal users." \
-         "Logs: docker compose logs wazuh-indexer. The admin certificate is $WAZUH_DIR/indexer/certs/admin.pem."
+         "Logs: sudo docker compose -p vibe-sentinel logs wazuh-indexer. The admin certificate is $WAZUH_DIR/indexer/certs/admin.pem."
   log_ok "Wazuh indexer internal users applied (securityadmin)."
 }
 

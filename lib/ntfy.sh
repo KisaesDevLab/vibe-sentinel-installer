@@ -24,7 +24,7 @@ provision_ntfy_publisher() {
   local u="$NTFY_PUBLISHER_USER" tok="" listed
   compose_cmd up -d --no-deps ntfy
   wait_healthy "ntfy push notifications" 120 \
-    "ntfy failed to start — docker compose logs ntfy" \
+    "ntfy failed to start — sudo docker compose -p vibe-sentinel logs ntfy" \
     check_container_healthy ntfy
   if ! _ntfy user list 2>&1 | grep -Eq "^user $u( |$)"; then
     NTFY_PASSWORD="$(openssl rand -hex 24)" \
@@ -44,7 +44,7 @@ provision_ntfy_publisher() {
     log_warn "The stored ntfy token is no longer valid; issuing a new one."
   fi
   tok="$(_ntfy token add --label=sentinel-worker "$u" 2>&1 | grep -oE 'tk_[A-Za-z0-9]+' | head -n1)"
-  [ -n "$tok" ] || die "ntfy did not issue a token for $u." "Logs: docker compose logs ntfy"
+  [ -n "$tok" ] || die "ntfy did not issue a token for $u." "Logs: sudo docker compose -p vibe-sentinel logs ntfy"
   ( umask 077; printf '%s' "$tok" >"$SECRETS_DIR/ntfy_token" )
   chmod 600 "$SECRETS_DIR/ntfy_token"
   log_ok "ntfy publisher $u provisioned (write-only on $NTFY_ALERT_TOPIC)."

@@ -69,7 +69,7 @@ while true; do
       echo "[backup] daily run complete"
     fi
   elif [ "$today" != "$LAST_RUN_DAY" ] && [ "$WAITING_DAY" = "$today" ] && ! in_window; then
-    echo "[backup] ERROR: the backup window closed with no database dump for $today - NO backup was taken today (SENT-B-003). Check: docker compose logs sentinel-pgdump" >&2
+    echo "[backup] ERROR: the backup window closed with no database dump for $today - NO backup was taken today (SENT-B-003). Check: sudo docker compose -p vibe-sentinel logs sentinel-pgdump" >&2
     WAITING_DAY=""
   fi
   sleep 300

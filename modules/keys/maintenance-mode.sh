@@ -92,7 +92,7 @@ apply() {
   merge_compose
   compose_cmd up -d --force-recreate --no-deps vaultwarden
   wait_healthy "Vaultwarden" 180 \
-    "Vaultwarden did not come back healthy after the change. Check: docker compose logs vaultwarden" \
+    "Vaultwarden did not come back healthy after the change. Check: sudo docker compose -p vibe-sentinel logs vaultwarden" \
     check_container_healthy vaultwarden
 }
 
