@@ -46,12 +46,14 @@ set -euo pipefail
 
 FIRM="@@FIRM@@"
 FIRM_SLUG="@@FIRM_SLUG@@"
+# shellcheck disable=SC2034  # filled in by generate-lite.sh; kept for the record
 DOMAIN="@@DOMAIN@@"
 WAZUH_MANAGER="@@WAZUH_MANAGER@@"
 WAZUH_PASSWORD="@@WAZUH_ENROLLMENT_PASSWORD@@"
 NETBIRD_SETUP_KEY="@@NETBIRD_SETUP_KEY@@"
 NETBIRD_MGMT_URL="@@NETBIRD_MGMT_URL@@"
 PRINT_GATEWAY="@@PRINT_GATEWAY@@"
+# shellcheck disable=SC2034  # filled in by generate-lite.sh; kept for the record
 STAMP="@@STAMP@@"
 
 IDENTIFIER="com.kisaes.sentinel-lite.${FIRM_SLUG}"

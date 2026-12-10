@@ -16,7 +16,9 @@ for svc in sentinel-db sentinel-redis sentinel-api sentinel-web \
     *) echo "FAIL $svc ($state)"; ok=1 ;;
   esac
 done
-[ -s /var/lib/vibe-sentinel/certs/live/wildcard.crt ] \
-  && echo "OK   wildcard certificate present" \
-  || { echo "FAIL wildcard certificate missing (sentinel-certs)"; ok=1; }
+if [ -s /var/lib/vibe-sentinel/certs/live/wildcard.crt ]; then
+  echo "OK   wildcard certificate present"
+else
+  echo "FAIL wildcard certificate missing (sentinel-certs)"; ok=1
+fi
 exit "$ok"

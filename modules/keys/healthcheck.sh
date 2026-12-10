@@ -49,8 +49,10 @@ fi
 # cloudflared is configured with service http://vaultwarden:80.
 mode="$(jq -r '.modules.keys.vaultwarden_mode // "tunnel"' "$SENTINEL_ETC/config.json" 2>/dev/null)"
 if [ "$mode" = "mesh_only" ]; then
-  [ -s "${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/certs/live/wildcard.crt" ] \
-    && echo "OK   mesh_only mode: wildcard certificate present for TLS termination" \
-    || { echo "FAIL mesh_only mode but no wildcard certificate (sentinel-certs)"; ok=1; }
+  if [ -s "${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/certs/live/wildcard.crt" ]; then
+    echo "OK   mesh_only mode: wildcard certificate present for TLS termination"
+  else
+    echo "FAIL mesh_only mode but no wildcard certificate (sentinel-certs)"; ok=1
+  fi
 fi
 exit "$ok"

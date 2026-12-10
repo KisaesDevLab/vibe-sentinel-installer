@@ -87,6 +87,7 @@ preflight_ports() {
   # `inactive` is an entry whose manifest `when` does not hold: Vaultwarden's
   # :443 exists only in mesh_only mode, and in tunnel mode the Vibe
   # Appliance's Caddy may own :443 without any conflict.
+  # shellcheck disable=SC2086  # one argument per module
   while read -r port proto bind req label; do
     [ -n "$port" ] || continue
     case "$req" in

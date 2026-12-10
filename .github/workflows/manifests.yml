@@ -56,3 +56,13 @@ jobs:
             bash -n "$f" || { echo "syntax error in $f"; rc=1; }
           done
           exit "$rc"
+
+      # .shellcheckrc at the repo root holds the settings. ubuntu-latest
+      # ships shellcheck.
+      - name: shellcheck
+        run: shellcheck -x $(git ls-files '*.sh')
+
+      # Plain-bash tests: the wizard's checks, the module and port logic,
+      # the read-only preflight. No root, Docker or network.
+      - name: Tests
+        run: bash tests/run.sh

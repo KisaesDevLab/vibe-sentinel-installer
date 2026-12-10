@@ -111,9 +111,10 @@ if [ "$MODE" != "off" ]; then
         "Decision 27: the SSO authority is the firm's Authentik as served by Vibe Auth. Re-run the installer so the wizard records the Vibe Auth URL."
 fi
 if [ "$MODE" = "sso_only" ]; then
-  [ -s "$DRILL_FILE" ] && jq -e . "$DRILL_FILE" >/dev/null 2>&1 || \
+  if ! { [ -s "$DRILL_FILE" ] && jq -e . "$DRILL_FILE" >/dev/null 2>&1; }; then
     die "Refused: sso_only needs a recorded identity-outage drill at $DRILL_FILE." \
         "Decision 28: before SSO becomes the only way into the vault, the firm must prove it can still reach it with the identity provider down (break-glass sign-in, emergency access, exported recovery). Record the drill as JSON - {\"performed_at\":\"<ISO date>\",\"performed_by\":\"<name>\",\"approver\":\"<QI>\",\"outcome\":\"...\"} - at $DRILL_FILE and re-run."
+  fi
 fi
 
 [ -n "$REASON" ]   || die "A mode change needs a reason." \

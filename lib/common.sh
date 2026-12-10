@@ -22,8 +22,12 @@ fi
 MANIFEST_FILE="${MANIFEST_FILE:-$INSTALLER_ROOT/versions/manifest.json}"
 
 # All known modules, install order irrelevant here (ordering is in install.sh)
+# These three are read by the scripts that source this file.
+# shellcheck disable=SC2034
 ALL_MODULES="core runtime edge mesh keys pulse print scan ai"
+# shellcheck disable=SC2034
 DEFAULT_MODULES="core runtime edge mesh keys pulse print ai"
+# shellcheck disable=SC2034
 SECURITY_SIX_MODULES="mesh keys pulse print"
 
 # ---------------------------------------------------------------------------

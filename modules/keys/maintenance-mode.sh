@@ -109,7 +109,7 @@ schedule_revert() { # minutes
   # Cancel any previously scheduled revert so re-opening does not leave two.
   systemctl stop "${UNIT}.timer" >/dev/null 2>&1 || true
   systemctl reset-failed "$UNIT" >/dev/null 2>&1 || true
-  atrm $(cat "$KEYS_DIR/.at-job" 2>/dev/null) >/dev/null 2>&1 || true
+  atrm "$(cat "$KEYS_DIR/.at-job" 2>/dev/null)" >/dev/null 2>&1 || true
   rm -f "$KEYS_DIR/.at-job"
 
   if command -v systemd-run >/dev/null 2>&1; then
@@ -137,9 +137,11 @@ case "$ACTION" in
   status)
     if [ -s "$MARKER" ]; then
       jq . "$MARKER"
-      admin_token_present_on_container \
-        && log_ok "/admin is ENABLED on the container (window open)" \
-        || log_warn "Marker says open but the container has no ADMIN_TOKEN — run --off to reconcile."
+      if admin_token_present_on_container; then
+        log_ok "/admin is ENABLED on the container (window open)"
+      else
+        log_warn "Marker says open but the container has no ADMIN_TOKEN — run --off to reconcile."
+      fi
     else
       log_ok "/admin is disabled at rest (no maintenance window open)."
       [ -s "$LAST" ] && { echo "Last window:"; jq . "$LAST"; }

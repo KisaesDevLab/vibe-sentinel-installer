@@ -14,8 +14,10 @@ for svc in netbird-management netbird-signal netbird-dashboard; do
 done
 # Relay only if enabled
 if jq -e '.modules.mesh.relay_enabled == true' /etc/vibe-sentinel/config.json >/dev/null 2>&1; then
-  docker ps --format '{{.Names}}' | grep -q netbird-relay \
-    && echo "OK   netbird-relay (opt-in enabled)" \
-    || { echo "FAIL netbird-relay (enabled but not running)"; ok=1; }
+  if docker ps --format '{{.Names}}' | grep -q netbird-relay; then
+    echo "OK   netbird-relay (opt-in enabled)"
+  else
+    echo "FAIL netbird-relay (enabled but not running)"; ok=1
+  fi
 fi
 exit "$ok"

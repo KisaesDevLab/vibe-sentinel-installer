@@ -31,6 +31,7 @@ preflight_resources() {
   # shellcheck source=../lib/manifests.sh
   [ -n "${MANIFESTS_ROOT:-}" ] || . "$INSTALLER_ROOT/lib/manifests.sh"
   local need_cpu10 need_mem sums
+  # shellcheck disable=SC2086  # one argument per module
   sums="$(manifest_resources ${SELECTED_MODULES:-core})"
   need_cpu10="${sums%% *}"; need_mem="${sums##* }"
   # A zero floor means no manifest was readable. Approving an install because

@@ -211,6 +211,14 @@ INSTALL = os.path.join(ROOT, 'install.sh')
 if os.path.isfile(INSTALL):
     with open(INSTALL, encoding='utf-8') as fh:
         install = fh.read()
+    # Only the first-boot sequence starts modules; a module_selected test
+    # earlier in the file (provisioning, preflight) says nothing about order.
+    marker = install.find('log "First boot')
+    if marker < 0:
+        fail('install.sh has no `log "First boot` line marking where modules '
+             'start; the boot-order check cannot find the sequence')
+    else:
+        install = install[marker:]
     seen, sequence = set(), []
     for hit in re.finditer(r'module_selected\s+([a-z]+)', install):
         mid = hit.group(1)
