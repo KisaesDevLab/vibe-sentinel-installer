@@ -148,13 +148,19 @@ export SELECTED_MODULES
 # modules actually left out; unattended it stops and names the config key.
 for m in $(excluded_security_six "$SELECTED_MODULES"); do
   cc="$(config_get ".modules.compensating_controls[\"$m\"]")"
-  [ -z "$cc" ] || continue
+  if [ -n "$cc" ] && cc_reason="$(comp_control_check "$m" "$cc")"; then
+    continue
+  fi
   if [ "$UNATTENDED" -ne 1 ] && [ -t 0 ]; then
+    [ -z "$cc" ] || log_warn "The recorded compensating control for '$m' cannot stand on the firm record: $cc_reason"
     cc="$(ask_comp_control "$m")"
     cfg_update '.modules.compensating_controls[$m] = $c' --arg m "$m" --arg c "$cc"
-  else
+  elif [ -z "$cc" ]; then
     die "Module '$m' is left out (modules: $SELECTED_MODULES) but no compensating control is recorded." \
-      "Security Six controls need an answer. Either add $m to --modules, or add .modules.compensating_controls.$m to the config, for example \"Firm uses 1Password Business with enforced MFA\"."
+      "Security Six controls need an answer. Either add $m to --modules, or add .modules.compensating_controls.$m to the config, for example \"$(comp_control_examples "$m" | head -1)\"."
+  else
+    die "The compensating control recorded for '$m' cannot stand on the firm record: $cc_reason" \
+      "Replace .modules.compensating_controls.$m in the config with what the firm uses instead, for example \"$(comp_control_examples "$m" | head -1)\"."
   fi
 done
 

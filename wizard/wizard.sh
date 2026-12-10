@@ -165,13 +165,21 @@ wizard_firm() {
 
 # ask_comp_control <module> — prints the compensating control the firm uses
 # instead of a Security Six module it leaves out (plan §2.5).
+# The answer goes on the firm record and into the risk assessment, so it is
+# checked here, where it was typed: blank, a few letters, or the module's own
+# name ("print") is refused with the reason, and the question asked again.
 ask_comp_control() {
-  local m="$1" cc=""
-  echo "  '$m' is a Security Six control. Leaving it out requires recording"     >&2
-  echo "  the compensating control the firm uses instead"                         >&2
-  echo "  (e.g. \"firm uses Tailscale\", \"firm uses 1Password Business\")."     >&2
-  while [ -z "$cc" ]; do
+  local m="$1" cc reason ex
+  {
+    echo "  '$m' is a Security Six control. Leaving it out requires recording"
+    echo "  the compensating control the firm uses instead. It is written to the"
+    echo "  firm record and the risk assessment. Examples:"
+    while IFS= read -r ex; do echo "    - $ex"; done < <(comp_control_examples "$m")
+  } >&2
+  while true; do
     read -r -p "  Compensating control for '$m': " cc
+    reason="$(comp_control_check "$m" "$cc")" && break
+    echo "  $reason" >&2
   done
   printf '%s' "$cc"
 }
