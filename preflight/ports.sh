@@ -77,16 +77,22 @@ preflight_ports() {
   # shellcheck source=../lib/manifests.sh
   [ -n "${MANIFESTS_ROOT:-}" ] || . "$INSTALLER_ROOT/lib/manifests.sh"
 
-  local -a checks=()
-  local port proto bind req label line
+  local -a checks=() skipped=()
+  local port proto bind req label
 
-  # Every non-optional host port the selected modules declare. `optional` marks
-  # a publish that only happens behind a per-module opt-in (NetBird's relay is
-  # the only one today), so it is checked below rather than here — a firm
-  # without the relay must not be told 3478 is in use by something else.
+  # Every host port the selected modules publish for THIS config. `optional`
+  # marks a publish that only happens behind a per-module opt-in (NetBird's
+  # relay is the only one today), so it is checked below rather than here - a
+  # firm without the relay must not be told 3478 is in use by something else.
+  # `inactive` is an entry whose manifest `when` does not hold: Vaultwarden's
+  # :443 exists only in mesh_only mode, and in tunnel mode the Vibe
+  # Appliance's Caddy may own :443 without any conflict.
   while read -r port proto bind req label; do
     [ -n "$port" ] || continue
-    [ "$req" = "optional" ] && continue
+    case "$req" in
+      optional) continue ;;
+      inactive) skipped+=("$port/$proto ($label)"); continue ;;
+    esac
     checks+=("$port/$proto $label ($bind)")
   done <<EOF
 $(manifest_host_ports ${SELECTED_MODULES:-core})
@@ -134,7 +140,11 @@ EOF
   done
 
   if [ "$conflict" -eq 0 ]; then
-    pf_pass "No conflicts on the Sentinel host port map (${#checks[@]} ports for: $SELECTED_MODULES)."
+    pf_pass "No conflicts on the Sentinel host port map (${#checks[@]} ports checked for: $SELECTED_MODULES)."
+    local s
+    for s in "${skipped[@]}"; do
+      log "  Not checked: $s - this install's settings do not publish it."
+    done
     return 0
   fi
   return 1

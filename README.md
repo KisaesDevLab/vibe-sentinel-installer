@@ -137,6 +137,21 @@ file made that visible. `scripts/check-manifests.py` now verifies the manifest
 against `compose.yml`, `versions/manifest.json` and `install.sh` on every push;
 it caught a boot-order contradiction on its first run.
 
+A `hostPorts` entry can carry a `when` condition when the port is published
+only for one setting:
+
+```json
+{ "port": 443, "proto": "tcp", "bind": "mesh",
+  "label": "Vaultwarden - the published endpoint in mesh_only mode",
+  "when": { "config": ".modules.keys.vaultwarden_mode", "equals": "mesh_only" } }
+```
+
+`config` is a dot path into `/etc/vibe-sentinel/config.json`; the port check
+skips the entry when the value there is missing or different. The publish
+itself must then live in an overlay merged only under the same condition
+(`modules/keys/mesh-only/compose.yml`, merged by `lib/compose-merge.sh`), and
+`check-manifests.py` fails if the module's base `compose.yml` publishes it.
+
 The manifest conforms to the **Vibe Appliance's** per-app schema, vendored at
 `.schema/manifest.schema.json`. That is what lets the appliance's console list
 Sentinel modules in the same catalog as Vibe apps without either side learning
@@ -304,7 +319,7 @@ Vibe appliances on the same host.
 | — | NetBird mgmt/signal | no host port (tunnel) |
 | 3478/udp | NetBird relay | **only if the opt-in relay is enabled** |
 | 8632/tcp | Vibe Print gateway + admin UI | **mesh interface** |
-| 443/tcp | Vaultwarden | **mesh interface** (the published path in mesh_only mode) |
+| 443/tcp | Vaultwarden | **mesh interface**, and **only in mesh_only mode** (tunnel mode publishes no host port) |
 | 3001/tcp | Uptime Kuma | **mesh interface** |
 | 8085/tcp | ntfy | **mesh interface** |
 | 8080/tcp | CrowdSec LAPI | loopback |
@@ -320,12 +335,14 @@ Both can run on one box, and `preflight/ports.sh` now checks for the collision
 in both directions rather than assuming it away. Two things are worth knowing
 before you try:
 
-- **`:443` genuinely collides.** The appliance's Caddy binds `0.0.0.0:443`;
-  Vaultwarden binds `<mesh-ip>:443` in `mesh_only` mode, and a wildcard bind
-  wins over a specific one. Run Vaultwarden in **tunnel** mode on a shared
-  host — which is what most firms should pick anyway — or give Sentinel its
-  own box. Preflight now names the appliance as the owner instead of printing a
-  pid.
+- **`:443` collides only in `mesh_only` mode.** The appliance's Caddy binds
+  `0.0.0.0:443`; Vaultwarden binds `<mesh-ip>:443` in `mesh_only` mode, and a
+  wildcard bind wins over a specific one. In **tunnel** mode Vaultwarden
+  publishes no host port at all (cloudflared reaches it on the compose
+  network), so the two share the host. Run Vaultwarden in tunnel mode on a
+  shared host, which is what most firms should pick anyway; the wizard
+  defaults to it when it sees `vibe-caddy`. Preflight names the appliance as
+  the owner instead of printing a pid.
 - **Two Cloudflare Tunnels on one zone is fine.** Sentinel provisions its own
   tunnel and its own CNAMEs; the appliance provisions its own. The appliance's
   stale-CNAME pruning filters on records whose content matches **its own**

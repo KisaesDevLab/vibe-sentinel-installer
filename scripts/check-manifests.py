@@ -8,7 +8,9 @@ describes reality. This is that something, and it runs in CI.
   2. the vendored schema has not drifted from the appliance's
   3. each manifest satisfies the schema's shape (dependency-free subset, plus
      full jsonschema validation when the library happens to be installed)
-  4. hostPorts match the ports the module's compose.yml actually publishes
+  4. hostPorts match the ports the module's compose files actually publish,
+     and a port with a `when` condition is published only by an overlay
+     (a compose.yml in a subfolder, merged only when the condition holds)
   5. harnessGate families exist in versions/manifest.json and agree with its
      gated_families list
   6. bootOrder agrees with the order install.sh brings modules up
@@ -114,6 +116,25 @@ def published_host_ports(line):
     return [int(lo)] if not hi.isdigit() else list(range(int(lo), int(hi) + 1))
 
 
+def compose_publishes(path):
+    with open(path, encoding='utf-8') as fh:
+        source = fh.read()
+    found = set()
+    in_ports = False
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('#'):
+            continue
+        if stripped.startswith('ports:'):
+            in_ports = True
+            continue
+        if in_ports and not stripped.startswith('-'):
+            in_ports = False
+        if in_ports:
+            found.update(published_host_ports(stripped))
+    return found
+
+
 for mid, m in manifests.items():
     compose = os.path.join(MODULES, mid, 'compose.yml')
     declared = {p['port'] for p in (m.get('hostPorts') or [])}
@@ -121,29 +142,23 @@ for mid, m in manifests.items():
         if declared:
             fail('modules/%s declares hostPorts but ships no compose.yml' % mid)
         continue
-    with open(compose, encoding='utf-8') as fh:
-        body = fh.read()
-    published = set()
-    sources = [body]
-    # The relay sub-module lives beside mesh and is merged only when enabled;
-    # its port is still a host publish and still needs declaring.
-    relay = os.path.join(MODULES, mid, 'relay', 'compose.yml')
-    if os.path.isfile(relay):
-        with open(relay, encoding='utf-8') as fh:
-            sources.append(fh.read())
-    for source in sources:
-        in_ports = False
-        for line in source.splitlines():
-            stripped = line.strip()
-            if stripped.startswith('#'):
-                continue
-            if stripped.startswith('ports:'):
-                in_ports = True
-                continue
-            if in_ports and not stripped.startswith('-'):
-                in_ports = False
-            if in_ports:
-                published.update(published_host_ports(stripped))
+    base = compose_publishes(compose)
+    # Overlays live in a subfolder (mesh/relay, keys/mesh-only) and are merged
+    # only when their setting is on; their ports are still host publishes and
+    # still need declaring.
+    overlay = set()
+    mdir = os.path.join(MODULES, mid)
+    for sub in sorted(os.listdir(mdir)):
+        sub_compose = os.path.join(mdir, sub, 'compose.yml')
+        if os.path.isfile(sub_compose):
+            overlay |= compose_publishes(sub_compose)
+    published = base | overlay
+    for p in m.get('hostPorts') or []:
+        if p.get('when') and p['port'] in base:
+            fail('modules/%s declares port %d with a `when` condition, but its '
+                 'base compose.yml publishes it unconditionally - move the '
+                 'publish into an overlay merged only when the condition holds'
+                 % (mid, p['port']))
     for extra in sorted(published - declared):
         fail('modules/%s publishes host port %d in compose.yml but does not '
              'declare it in manifest.json hostPorts - a conflict on it would '

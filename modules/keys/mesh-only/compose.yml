@@ -1,0 +1,17 @@
+# modules/keys/mesh-only/compose.yml — Vaultwarden's mesh listener.
+#
+# Merged into the stack only when
+#   .modules.keys.vaultwarden_mode == "mesh_only"
+# in /etc/vibe-sentinel/config.json (lib/compose-merge.sh), which is the same
+# condition the `when` on the :443 entry in ../manifest.json declares. In that
+# mode this IS the published endpoint: vault.<domain> is an A record at the
+# mesh IP and Vaultwarden terminates TLS with the wildcard certificate.
+# In tunnel mode nothing publishes :443, so a host whose :443 belongs to the
+# Vibe Appliance's Caddy carries Sentinel without a conflict.
+
+name: vibe-sentinel
+
+services:
+  vaultwarden:
+    ports:
+      - "${MESH_BIND_IP}:443:80"

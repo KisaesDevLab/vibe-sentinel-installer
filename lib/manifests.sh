@@ -69,14 +69,61 @@ PYEOF
 }
 
 # manifest_host_ports <module-id...>
-# Emits "<port> <proto> <bind> <optional> <label>" per line for the modules
-# named, in declaration order. A range emits its low port with the high port
-# folded into the label, because every caller so far checks a listener rather
-# than enumerating the range.
+# Emits "<port> <proto> <bind> <state> <label>" per line for the modules
+# named, in declaration order. <state> is:
+#   required  - always published
+#   optional  - published only behind a per-module opt-in (NetBird's relay)
+#   inactive  - its `when` condition does not hold for this install's config,
+#               so nothing publishes it (Vaultwarden's :443 in tunnel mode)
+# `when` is {"config": ".dot.path", "equals": value}, read against
+# $SENTINEL_CONFIG; a missing config file or value means "does not hold".
+# A range emits its low port with the high port folded into the label,
+# because every caller so far checks a listener rather than enumerating the
+# range.
 manifest_host_ports() {
-  local mid
+  local mid f
   for mid in "$@"; do
-    manifest_field "$mid" 'chr(10).join(" ".join([str(p["port"]), p.get("proto","tcp"), p["bind"], "optional" if p.get("optional") else "required", (p.get("label","") + ("" if p.get("portEnd") is None else " (through %d)" % p["portEnd"]))]) for p in (data.get("hostPorts") or []))'
+    f="$(manifest_path "$mid")"
+    [ -f "$f" ] || continue
+    python3 - "$f" "${SENTINEL_CONFIG:-}" <<'PYEOF' 2>/dev/null || true
+import json, sys
+manifest_file, config_file = sys.argv[1], sys.argv[2]
+with open(manifest_file, encoding="utf-8") as fh:
+    data = json.load(fh)
+try:
+    with open(config_file, encoding="utf-8") as fh:
+        config = json.load(fh)
+except Exception:
+    config = None
+
+_MISSING = object()
+
+def config_value(path):
+    node = config
+    for key in path.strip(".").split("."):
+        if not isinstance(node, dict) or key not in node:
+            return _MISSING
+        node = node[key]
+    return node
+
+def holds(when):
+    if not when:
+        return True
+    value = config_value(when.get("config", ""))
+    return value is not _MISSING and value == when.get("equals")
+
+for p in data.get("hostPorts") or []:
+    if not holds(p.get("when")):
+        state = "inactive"
+    elif p.get("optional"):
+        state = "optional"
+    else:
+        state = "required"
+    label = p.get("label", "")
+    if p.get("portEnd") is not None:
+        label += " (through %d)" % p["portEnd"]
+    print(" ".join([str(p["port"]), p.get("proto", "tcp"), p["bind"], state, label]))
+PYEOF
   done
 }
 

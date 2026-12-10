@@ -15,7 +15,11 @@
       "port": 443,
       "proto": "tcp",
       "bind": "mesh",
-      "label": "Vaultwarden - the published endpoint in mesh_only mode"
+      "label": "Vaultwarden - the published endpoint in mesh_only mode",
+      "when": {
+        "config": ".modules.keys.vaultwarden_mode",
+        "equals": "mesh_only"
+      }
     }
   ],
   "resources": {

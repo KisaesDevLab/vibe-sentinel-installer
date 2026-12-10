@@ -123,6 +123,13 @@ validate_module_list() { # comma-or-space separated list -> echoes normalized li
   printf '%s' "${out# }"
 }
 
+# True when the Vibe Appliance's Caddy runs on this host. It binds 0.0.0.0:443,
+# so a Sentinel module that needs :443 (Vaultwarden in mesh_only mode) cannot
+# share the host with it.
+appliance_caddy_present() {
+  grep -qx 'vibe-caddy' <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"
+}
+
 random_secret() { # [bytes]
   openssl rand -hex "${1:-32}"
 }

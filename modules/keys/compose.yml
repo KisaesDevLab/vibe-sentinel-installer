@@ -101,11 +101,10 @@ services:
       # Maintenance-mode marker the Sentinel API polls to build the change
       # record and to prove the auto-revert happened.
       - ${SENTINEL_DATA_DIR}/keys:/var/lib/vibe-sentinel/keys
-    ports:
-      # Mesh-side listener. In mesh_only mode this IS the published endpoint
-      # (TLS terminated by Vaultwarden with the wildcard cert). In tunnel mode
-      # it is a harmless mesh fallback — the published path is the tunnel.
-      - "${MESH_BIND_IP}:443:80"
+    # No host port here. The mesh-side :443 publish is in
+    # mesh-only/compose.yml, merged only in mesh_only mode: in tunnel mode
+    # cloudflared reaches vaultwarden:80 on the compose network, and a :443
+    # publish would collide with the Vibe Appliance's Caddy on a shared host.
     networks: [sentinel]
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:80/alive || curl -fsSk -o /dev/null https://127.0.0.1:80/alive || exit 1"]

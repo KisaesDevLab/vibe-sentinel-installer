@@ -16,7 +16,8 @@ stage_modules() {
     rm -rf "$SENTINEL_ETC/modules/$m"
     cp -a "$INSTALLER_ROOT/modules/$m" "$SENTINEL_ETC/modules/$m"
   done
-  # relay sub-module ships with mesh but is only merged when enabled
+  # The relay (mesh) and mesh-only (keys) overlays ship with their module and
+  # are merged only when their setting is on (module_compose_files).
   chmod -R go-rwx "$SENTINEL_ETC/modules"
 }
 
@@ -28,6 +29,11 @@ module_compose_files() { # echoes -f args for every selected module with service
   done
   if module_selected mesh && [ "$(config_get '.modules.mesh.relay_enabled' 'false')" = "true" ]; then
     printf ' -f %s/modules/mesh/relay/compose.yml' "$SENTINEL_ETC"
+  fi
+  # Vaultwarden's mesh :443 listener exists only in mesh_only mode - the
+  # same condition as the `when` on that port in modules/keys/manifest.json.
+  if module_selected keys && [ "$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')" = "mesh_only" ]; then
+    printf ' -f %s/modules/keys/mesh-only/compose.yml' "$SENTINEL_ETC"
   fi
 }
 

@@ -63,6 +63,24 @@ ask_choice() { # var-name "Prompt" option1 option2 ...
   done
 }
 
+ask_choice_default() { # var-name "Prompt" default option1 option2 ...
+  local __var="$1" __prompt="$2" __default="$3"; shift 3
+  echo "$__prompt"
+  local i=1 opt __val
+  for opt in "$@"; do
+    printf '  %d) %s%s\n' "$i" "$opt" "$( [ "$opt" = "$__default" ] && echo '  (default)')"
+    i=$((i + 1))
+  done
+  while true; do
+    read -r -p "Pick a number, or press Enter for $__default: " __val
+    if [ -z "$__val" ]; then printf -v "$__var" '%s' "$__default"; return 0; fi
+    if [[ "$__val" =~ ^[0-9]+$ ]] && [ "$__val" -ge 1 ] && [ "$__val" -le "$#" ]; then
+      printf -v "$__var" '%s' "${!__val}"; return 0
+    fi
+    echo "  Pick a number from 1 to $#."
+  done
+}
+
 hr() { printf '%s\n' "--------------------------------------------------------------------"; }
 
 # ---------------------------------------------------------------------------
@@ -189,7 +207,14 @@ run_wizard() {
     echo "              so phones and home machines work without the mesh client."
     echo "  mesh_only — no public hostname; every device (including phones) runs"
     echo "              the NetBird client."
-    ask_choice vw_mode "Choose the Vaultwarden mode (recorded on the firm record and in the risk assessment):" tunnel mesh_only
+    local vw_default="tunnel"
+    if appliance_caddy_present; then
+      echo ""
+      echo "  This host runs the Vibe Appliance: its Caddy (vibe-caddy) already uses"
+      echo "  port 443, and mesh_only needs that port for Vaultwarden. Pick tunnel"
+      echo "  here, or run Sentinel on its own host if you need mesh_only."
+    fi
+    ask_choice_default vw_mode "Choose the Vaultwarden mode (recorded on the firm record and in the risk assessment):" "$vw_default" tunnel mesh_only
   fi
 
   # ---- External port-check choice (Decision 13) ---------------------------
