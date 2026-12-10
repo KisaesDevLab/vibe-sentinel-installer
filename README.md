@@ -18,6 +18,8 @@ Or from a checkout:
 sudo bash install.sh
 sudo bash install.sh --modules core,runtime,edge,mesh,keys,pulse,print,ai
 sudo bash install.sh --unattended --config firm.json
+sudo bash install.sh --preflight-only            # check the saved answers; change nothing
+sudo bash install.sh --reconfigure cloudflare    # ask one section again, then continue
 ```
 
 The installer is interactive by default: a wizard collects the firm profile,
@@ -29,38 +31,64 @@ to do about it.** It never leaves a half-built stack running.
 
 ## Before you start
 
-Have these six things ready. Every one of them is a preflight check, and every
-one of them is a first install that stalls when it is discovered late.
+Tick these off before you run the installer (or press **Set up Sentinel** in the
+Vibe Appliance console):
+
+- [ ] **Vibe Auth installed and healthy.** Both
+      `https://<vibe-auth-host>/auth/-/health/live/` and
+      `https://<vibe-auth-host>/vibe-auth/health` answer in a browser.
+- [ ] **A Cloudflare API token** with the permissions listed in section 2
+      below for the modules you will use.
+- [ ] **SMTP relay details:** host, port, username, password and a From address.
+- [ ] **The office subnets:** the networks your office computers and printers
+      are on, for example `192.168.1.0/24`.
+
+The sections below say why each is needed. Every one is a preflight check, and
+the wizard checks the Cloudflare token, Vibe Auth and the subnets the moment you
+type them, so a mistake is fixed at that question instead of at the end.
 
 ### 1. A domain on Cloudflare
 
 The firm's own domain, or a Kisaes-provided `<firm>.vibesentinel.app` subzone.
 All hostnames hang under it. The zone must be **active** in Cloudflare.
 
-### 2. A Cloudflare API token with these scopes
+### 2. A Cloudflare API token with these permissions
 
-The preflight verifies each one and names the missing scope if it fails:
+Create it at dash.cloudflare.com > My Profile > API Tokens > Create Token >
+Create Custom Token. Add each permission below as its own row, include the
+firm's account under Account Resources and its zone under Zone Resources.
 
-| Scope | Why |
-|---|---|
-| Zone → DNS → Edit | The §2.6 hostname records, and ACME DNS-01 for the wildcard cert |
-| Account → Cloudflare Tunnel → Edit | Creating and configuring the tunnel |
-| Access → Apps and Policies → Edit | Dashboards behind Access; machine endpoints bypassed |
-| Zone → Zone Settings → Edit | Turning on gRPC proxying, without which NetBird will not work |
-| Zone → WAF / Rate Limiting → Edit | The Vaultwarden token-endpoint rate limits in tunnel mode |
+| Permission (Group > Permission > Level) | Needed when | Why |
+|---|---|---|
+| Zone > DNS > Edit | always | The hostname records, and ACME DNS-01 for the wildcard certificate |
+| Account > Cloudflare Tunnel > Edit | always | Creating and configuring the tunnel |
+| Account > Access: Apps and Policies > Edit | always | Dashboards behind an Access login |
+| Zone > Zone WAF > Edit | `keys` in tunnel mode | The rate limits on Vaultwarden's login |
+| Zone > Zone Settings > Edit | `mesh` | Turning on gRPC, without which NetBird will not work |
+| Account > Workers Scripts > Edit | `edge` (recommended) | The CrowdSec bouncer Worker |
+| Zone > Workers Routes > Edit | `edge` (recommended) | Routing the hostnames through it |
 
-The token is stored as a Docker secret, never in the config file.
+The list lives in `preflight/cloudflare-scopes.json`; the wizard prints exactly
+the rows your modules need before it asks for the token, checks the token as
+soon as it is pasted, and names any missing permission. A missing permission
+can be added to the existing token (API Tokens > ... > Edit); the token value
+stays the same, so press Enter at the wizard to check it again.
 
 ### 3. Vibe Auth installed and reachable
 
 Sentinel deploys **no identity provider** (Decision 27). The firm's one
 Authentik is deployed and owned by Vibe Auth on the Vibe Appliance host, which
-serves it at `/auth/` and the broker at `/vibe-auth/`. Install Vibe Auth first;
-the preflight fails if its base URL is missing or either health endpoint does
-not answer.
+serves it at `/auth/` and the broker at `/vibe-auth/`. Install Vibe Auth first.
+The wizard checks the URL as soon as you type it and says which half failed:
+the name does not resolve, nothing answers, Authentik answers but the broker
+(`/vibe-auth/health`) does not (not installed, or not routed at `/vibe-auth/` on
+the host serving that URL), or something else answers. Behind Cloudflare it also
+reminds you to check which host the DNS record or tunnel points to.
 
-Optionally, an **Authentik API token** — a service-account token with view
-permission on users and groups. With it, the worker's identity-reconciliation
+Optionally, an **Authentik API token**. Create it in Authentik's admin:
+Directory > Users > Create Service account; put it in a group with "Can view
+User" and "Can view Group"; then Directory > Tokens and App passwords > Create,
+User = that account, Intent = API. With it, the worker's identity-reconciliation
 check can read the directory and the mesh step creates NetBird's OIDC provider
 for you. Without it the check reports "not configured" and the provider is a
 documented by-hand step. Registering Sentinel itself with the broker is done
@@ -83,8 +111,15 @@ first alert does not arrive.
   labels the result "mandatory" or "voluntary" and does not guess.
 - Staff countries, business hours, backup window, maintenance window
 - **On-premises subnets** — label each print job as on-premises or not in the
-  audit log, and scope the printer-isolation firewall rules. Verified against the
-  host's own interfaces. Every job prints on submission; there is no hold.
+  audit log, and scope the printer-isolation firewall rules. The default is the
+  host's own private network; each subnet is checked as typed, and one with host
+  bits set (`192.168.1.0/22`) is offered as its network (`192.168.0.0/22`).
+  Every job prints on submission; there is no hold.
+- **Modules.** Leaving out a Security Six module (mesh, keys, pulse, print)
+  needs a compensating control: what the firm uses instead, in a sentence the
+  scorecard can stand on ("Firm uses 1Password Business with enforced MFA", not
+  "print"). With `--modules`, the wizard asks no per-module questions, only the
+  controls for the modules the list leaves out.
 - Agent-count estimate — drives the disk requirement
 
 ### 6. A host that meets the resource floor
@@ -370,7 +405,7 @@ answers. Every check prints `PASS` or `FAIL` **with a plain-English reason**.
 | `docker.sh` | Docker ≥ 24 with Compose v2; user namespaces not remapped |
 | `kernel.sh` | Kernel ≥ 5.8 with BTF for Falco's modern eBPF; falls back to privileged mode and **records a risk item** if absent |
 | `sysctl.sh` | `vm.max_map_count >= 262144`, set persistently — OpenSearch will not start otherwise |
-| `auditd.sh` | auditd installed and not fighting another audit consumer |
+| `auditd.sh` | auditd installed (installed for you: after a Y/n at a terminal, automatically without one) and not fighting another audit consumer |
 | `timesync.sh` | `systemd-timesyncd` or chrony active |
 
 **Round B — firm inputs**
@@ -380,8 +415,26 @@ answers. Every check prints `PASS` or `FAIL` **with a plain-English reason**.
 | `resources.sh` | CPU, free RAM, and computed disk for the selected modules |
 | `ports.sh` | Every port in the map above, including against other Vibe appliances |
 | `dns.sh` | The domain resolves and the zone is Cloudflare-managed |
-| `cloudflare.sh` | Each token scope, individually |
+| `cloudflare.sh` | Each token permission the selected modules need, individually |
 | `smtp.sh` | Sends a real test message |
+| `identity.sh` | Vibe Auth's Authentik and broker both answer; the API token, if given, reads the directory |
+
+A failed preflight ends with a numbered list, one problem per item and one
+"Do this:" line under each, then the single command to run next.
+
+### Running it again
+
+- `sudo bash install.sh --preflight-only` runs every check against the saved
+  answers in `/etc/vibe-sentinel/config.json` (or `--config <file>`) and stops.
+  It installs, starts, writes and sends nothing: SMTP logs in without sending,
+  the Cloudflare DNS check only reads, and sysctl, time sync and auditd report
+  the command instead of running it.
+- `sudo bash install.sh --reconfigure <section>` asks one section again and
+  keeps every other answer, then continues the install. Sections: `firm`,
+  `modules`, `cloudflare`, `vibe-auth`, `smtp`, `subnets`, `options`; several
+  can be given with commas.
+- A plain `sudo bash install.sh` with saved answers offers to use them as they
+  are; answer `n` to walk the wizard with them as the defaults.
 
 ---
 
