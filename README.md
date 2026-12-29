@@ -316,7 +316,10 @@ will build — see `modules/scan/env.schema`.
 
 ## Hostnames and ports
 
-All hostnames are created automatically under the firm domain.
+All hostnames are created automatically under the firm domain. A name that
+already has a DNS record this installer did not make is never replaced: the
+preflight names it and stops. `print.` is left to Vibe Print on a Vibe
+Appliance.
 
 | Hostname | Published via | Behind Access |
 |---|---|---|
@@ -326,7 +329,7 @@ All hostnames are created automatically under the firm domain.
 | `nb-admin.` | Tunnel | yes |
 | `vault.` | Tunnel or mesh, per mode | `/admin*` only |
 | `status.` | Tunnel | status path bypassed if enabled |
-| `print.` | **Mesh only** | n/a |
+| `sentinel-print.` | **Mesh only** | n/a |
 | `ntfy.` | **Mesh only** | n/a |
 
 There is no `id.` hostname: the identity provider is the firm's Authentik on

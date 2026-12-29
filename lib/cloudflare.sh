@@ -43,13 +43,31 @@ cf_discover_zone() { # domain -> exports CF_ZONE_ID CF_ACCOUNT_ID
 # ---------------------------------------------------------------------------
 # DNS records
 # ---------------------------------------------------------------------------
+CF_RECORD_MARK="managed by vibe-sentinel-installer"
+
+# Creates or updates one record. A record of that name WITHOUT our mark belongs
+# to something else (Vibe Print on another appliance, the firm's own site):
+# never replaced, always a stop. preflight_hostnames finds these before
+# anything is changed; this is the last line of defence.
 cf_ensure_dns_record() { # name(fqdn) type content proxied(true|false)
-  local name="$1" type="$2" content="$3" proxied="$4" existing id resp
-  existing="$(cf_api_call GET "/zones/$CF_ZONE_ID/dns_records?name=${name}&type=${type}")"
-  id="$(printf '%s' "$existing" | jq -r '.result[0].id // empty')"
-  local body
-  body="$(jq -n --arg n "$name" --arg t "$type" --arg c "$content" --argjson p "$proxied" \
-          '{name:$n, type:$t, content:$c, proxied:$p, ttl:1, comment:"managed by vibe-sentinel-installer"}')"
+  local name="$1" type="$2" content="$3" proxied="$4" existing id foreign old resp body
+  existing="$(cf_api_call GET "/zones/$CF_ZONE_ID/dns_records?name=${name}&per_page=100")"
+  printf '%s' "$existing" | cf_ok || die "Could not read the DNS records for $name." \
+    "Check the API token has Zone:DNS:Edit on this zone. Response: $(printf '%s' "$existing" | jq -c '.errors' 2>/dev/null)"
+  foreign="$(printf '%s' "$existing" | cf_foreign_records)"
+  [ -z "$foreign" ] || die "$name is already used by something else ($foreign). It was left as it is." \
+    "If nothing uses it any more, delete that record in Cloudflare (the domain > DNS > Records), then run the setup again. If it is in use, move that service to another name first."
+  body="$(jq -n --arg n "$name" --arg t "$type" --arg c "$content" --argjson p "$proxied" --arg m "$CF_RECORD_MARK" \
+          '{name:$n, type:$t, content:$c, proxied:$p, ttl:1, comment:$m}')"
+  # Our own record of another type (vault. after a mode change) would block the
+  # new one: a CNAME cannot share its name.
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    resp="$(cf_api_call DELETE "/zones/$CF_ZONE_ID/dns_records/$old")"
+    printf '%s' "$resp" | cf_ok || die "Failed to replace Sentinel's old DNS record for $name." \
+      "Delete it in Cloudflare (the domain > DNS > Records), then run the setup again. Response: $(printf '%s' "$resp" | jq -c '.errors' 2>/dev/null)"
+  done < <(printf '%s' "$existing" | jq -r --arg t "$type" '.result[]? | select(.type != $t and (.type | IN("A","AAAA","CNAME"))) | .id')
+  id="$(printf '%s' "$existing" | jq -r --arg t "$type" '[.result[]? | select(.type == $t)][0].id // empty')"
   if [ -n "$id" ]; then
     resp="$(cf_api_call PUT "/zones/$CF_ZONE_ID/dns_records/$id" "$body")"
   else
@@ -60,27 +78,21 @@ cf_ensure_dns_record() { # name(fqdn) type content proxied(true|false)
   log_ok "DNS: $name $type → $content (proxied=$proxied)"
 }
 
-# §2.6 hostname list. Tunnel-published names → proxied CNAME to the tunnel;
-# mesh-only names (print., ntfy., vault. in mesh_only mode) → unproxied A
-# records pointing at the mesh IP (private IPs in public DNS are allowed).
+# Every hostname goes through cf_hostnames (lib/common.sh), the list the
+# preflight checks too. Tunnel-published names → proxied CNAME to the tunnel;
+# mesh-only names (sentinel-print., ntfy., vault. in mesh_only mode) →
+# unproxied A records pointing at the mesh IP (private IPs in public DNS are
+# allowed).
 cf_provision_hostnames() { # tunnel-id mesh-ip vaultwarden-mode(tunnel|mesh_only)
-  local tunnel_id="$1" mesh_ip="$2" vw_mode="$3"
-  local domain tunnel_cname
+  local tunnel_id="$1" mesh_ip="$2" vw_mode="$3" domain h via
   domain="$(config_get '.firm.domain')"
-  tunnel_cname="${tunnel_id}.cfargotunnel.com"
-
-  local h
-  for h in sentinel wazuh nb nb-signal nb-admin status; do
-    cf_ensure_dns_record "$h.$domain" CNAME "$tunnel_cname" true
-  done
-  if [ "$vw_mode" = "mesh_only" ]; then
-    cf_ensure_dns_record "vault.$domain" A "$mesh_ip" false
-  else
-    cf_ensure_dns_record "vault.$domain" CNAME "$tunnel_cname" true
-  fi
-  # Always mesh-only (plan §2.6): print., ntfy.
-  cf_ensure_dns_record "print.$domain" A "$mesh_ip" false
-  cf_ensure_dns_record "ntfy.$domain" A "$mesh_ip" false
+  while read -r h via; do
+    if [ "$via" = "mesh" ]; then
+      cf_ensure_dns_record "$h.$domain" A "$mesh_ip" false
+    else
+      cf_ensure_dns_record "$h.$domain" CNAME "${tunnel_id}.cfargotunnel.com" true
+    fi
+  done < <(cf_hostnames "$vw_mode")
 }
 
 # ---------------------------------------------------------------------------
