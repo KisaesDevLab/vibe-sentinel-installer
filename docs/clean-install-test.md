@@ -1,4 +1,4 @@
-# Clean-machine install test (v0.2.2)
+# Clean-machine install test (v0.2.3)
 
 `install.sh` has been checked piece by piece but has never run end to end on a
 real host. Run this once on a throwaway VM before installing on the Kisaes box,
@@ -7,10 +7,11 @@ Anything that doesn't match is a bug: note the step and the exact output.
 
 ## 0. Prerequisites
 
-The release side is done: Vibe-Sentinel `v0.2.2` is tagged, its
-`ghcr.io/kisaesdevlab/vibe-sentinel-{api,web,worker}:0.2.2` images are signed
-and carry their SBOM and CVE-scan attestations, and this repo's `main` pins
-them by digest. Before starting, have everything in the README's "Before you
+The release side is done: the
+`ghcr.io/kisaesdevlab/vibe-sentinel-{api,web,worker}:0.2.3` images are
+published and this repo's `main` pins them by digest. They were built on a PC,
+not by CI, so they are not signed and carry no SBOM or CVE-scan attestation.
+Before starting, have everything in the README's "Before you
 start" list ready:
 
 - a Cloudflare domain and a scoped API token
