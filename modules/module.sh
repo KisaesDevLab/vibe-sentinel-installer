@@ -168,11 +168,43 @@ cmd_enable() { # id
     return 0
   fi
 
+  module_setup_before_start "$id"
   log "Starting: $services"
   # shellcheck disable=SC2086
   compose_cmd up -d --no-deps $services
+  if [ "$id" = "edge" ]; then
+    bash "$SENTINEL_ETC/modules/edge/cloudflare-worker-bouncer.sh" || \
+      log_warn "Cloudflare Worker bouncer deployment reported an issue — see modules/edge/NOTES.md; CrowdSec local blocking is active regardless."
+  fi
 
+  # A module needs time to start. Ask quietly until it is healthy or the time
+  # is up, then once more for the record.
+  local waited=0
+  until cmd_health "$id" >/dev/null 2>&1; do
+    [ "$waited" -lt "${MODULE_HEALTH_TIMEOUT:-300}" ] || break
+    [ "$waited" -gt 0 ] || log "Waiting for '$id' to become healthy (up to ${MODULE_HEALTH_TIMEOUT:-300}s)"
+    [ "$id" != "mesh" ] || mesh_identity_ready || break   # no wait can fix that
+    sleep 5; waited=$((waited + 5))
+  done
   cmd_health "$id"
+}
+
+# The steps install.sh takes for a module besides starting it. Without them a
+# module added later ran half set up: a public vault without its rate limits
+# and /admin login, a mesh its peers cannot reach.
+module_setup_before_start() { # id
+  case "$1" in
+    mesh)
+      bash "$SENTINEL_ETC/modules/mesh/setup-cloudflare.sh"
+      bash "$SENTINEL_ETC/modules/mesh/setup-identity.sh" || \
+        log_warn "NetBird's OIDC client in Authentik could not be set up automatically — follow the manual steps printed above (modules/mesh/setup-identity.sh)."
+      ;;
+    keys)
+      if [ "$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')" = "tunnel" ]; then
+        bash "$SENTINEL_ETC/modules/keys/tunnel-mode-setup.sh"
+      fi
+      ;;
+  esac
 }
 
 # --- disable ---------------------------------------------------------------

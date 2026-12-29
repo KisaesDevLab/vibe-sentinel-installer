@@ -22,8 +22,8 @@
 # Conservative by design: fetch-then-create, PATCH only the fields it owns,
 # never delete. Idempotent: safe on every install and upgrade.
 #
-# Without AUTHENTIK_API_TOKEN it prints the manual steps and exits 0 - the
-# mesh is up either way and install.sh treats this step as a warning.
+# Without AUTHENTIK_API_TOKEN it prints the manual steps and exits 0.
+# netbird-management does not start until the entry exists.
 set -euo pipefail
 
 SENTINEL_ETC="${SENTINEL_ETC:-/etc/vibe-sentinel}"
@@ -80,8 +80,8 @@ print_manual_steps() {
    4. Confirm ${ISSUER}.well-known/openid-configuration lists a
       device_authorization_endpoint, then restart netbird-management.
 
-  Or give the installer a view-only API token (wizard: Identity section) and
-  re-run this script: bash $SENTINEL_ETC/modules/mesh/setup-identity.sh
+  Or give the installer an API token that may change providers, applications
+  and brands (install.sh --reconfigure vibe-auth) and re-run this script: bash $SENTINEL_ETC/modules/mesh/setup-identity.sh
 
 EOF
 }
@@ -93,9 +93,11 @@ if [ -z "$TOKEN" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# authentik REST helper: prints the body, leaves the status in AK_HTTP.
+# authentik REST helper: prints the body. Callers read it with $(ak ...), a
+# subshell, so the status goes through a file; ak_ok puts it in AK_HTTP.
 # ---------------------------------------------------------------------------
 AK_HTTP=""
+AK_STATUS="$(mktemp)"; trap 'rm -f "$AK_STATUS"' EXIT
 ak() { # METHOD path [json-body]
   local method="$1" path="$2" body="${3:-}" tmp
   tmp="$(mktemp)"
@@ -106,11 +108,11 @@ ak() { # METHOD path [json-body]
   # capture needs the fallback. The token (header file via process
   # substitution) and the body (stdin) stay off the command line.
   AK_HTTP="$(printf '%s' "$body" | curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") 2>/dev/null)" || true
-  AK_HTTP="${AK_HTTP:-000}"
+  printf '%s' "${AK_HTTP:-000}" >"$AK_STATUS"
   cat "$tmp"; rm -f "$tmp"
 }
 
-ak_ok() { case "$AK_HTTP" in 2*) return 0;; *) return 1;; esac; }
+ak_ok() { AK_HTTP="$(cat "$AK_STATUS")"; case "$AK_HTTP" in 2*) return 0;; *) return 1;; esac; }
 
 ak_die() { # what body
   die "Authentik API: $1 failed (HTTP $AK_HTTP)." \

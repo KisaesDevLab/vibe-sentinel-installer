@@ -43,7 +43,26 @@ check_container_healthy() { # service-name
   state="$(docker inspect -f '{{.State.Status}}' "$cid" 2>/dev/null)" || return 1
   [ "$state" = "running" ] || return 1
   health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null)"
-  [ "$health" = "healthy" ] || [ "$health" = "none" ]
+  [ "$health" = "healthy" ] && return 0
+  [ "$health" = "none" ] && ! container_restart_looping "$cid"
+}
+
+# Without a health check, "running" is also true between two crashes: a
+# container that has restarted by itself must stay up for a while to count.
+container_restart_looping() { # container-id
+  local n started
+  n="$(docker inspect -f '{{.RestartCount}}' "$1" 2>/dev/null)" || return 1
+  [ "${n:-0}" -gt 0 ] || return 1
+  started="$(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$1" 2>/dev/null)" +%s 2>/dev/null)" || return 1
+  [ $(( $(date +%s) - started )) -lt 75 ]
+}
+
+# NetBird's management service exits at once unless its sign-in entry exists in
+# the firm's Authentik (modules/mesh/setup-identity.sh, or its manual steps).
+mesh_identity_ready() {
+  local base
+  base="$(grep -m1 '^IDENTITY_ISSUER_BASE=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2-)"
+  [ -n "$base" ] && check_http_ok "${base%/}/application/o/netbird/.well-known/openid-configuration" 2>/dev/null
 }
 
 check_all_healthy() { # service... — all must pass check_container_healthy

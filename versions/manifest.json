@@ -147,7 +147,7 @@
     "greenbone-gvmd": {
       "repo": "registry.community.greenbone.net/community/gvmd",
       "tag": "stable",
-      "digest": "sha256:ac6038804a1c6ab7f8aa6138377b1a742ceaf92ea8783a0f153715a52362c3ed",
+      "digest": "sha256:ff520f8bc31a2e27532f2be70d9a2eba1900dcdff922ff0a28b0c00b196078e3",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
@@ -165,7 +165,7 @@
     "greenbone-gsa": {
       "repo": "registry.community.greenbone.net/community/gsa",
       "tag": "stable",
-      "digest": "sha256:d418aa6f44e4dd0518aa689d83956d63aeeda8393d6a8face9c93f9dddca6bc0",
+      "digest": "sha256:64d7f20d203827edbef881c691aa1a4e263ecd1e0f305ee828d3eb2e39d9cd60",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],
@@ -174,7 +174,7 @@
     "greenbone-pg": {
       "repo": "registry.community.greenbone.net/community/pg-gvm",
       "tag": "stable",
-      "digest": "sha256:a18d9e2f0cbba7839e65547a2331ce8f984500e8c4fbe91d08f9a48036d03fa2",
+      "digest": "sha256:4f03fb67e8d2fbe142402b5bbf78bda8c89ae5e2b0fa88d6c0a4aa0f72891ad0",
       "harness_gated": false,
       "harness_passed": false,
       "used_by": ["scan"],

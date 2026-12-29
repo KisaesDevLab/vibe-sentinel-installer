@@ -9,7 +9,7 @@ a host with other Vibe products or run on a dedicated box; the preflight checks
 which of those you are doing and refuses to proceed if the host cannot carry it.
 
 ```bash
-curl -fsSL https://get.vibesentinel.app/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/KisaesDevLab/vibe-sentinel-installer/main/install.sh | sudo bash
 ```
 
 Or from a checkout:

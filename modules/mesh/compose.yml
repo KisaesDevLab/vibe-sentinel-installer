@@ -37,7 +37,9 @@ services:
       - ${SENTINEL_MODULES_DIR}/mesh/management.json:/etc/netbird/management.json:ro
     networks: [sentinel]
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ 2>/dev/null; [ $? -le 8 ] || exit 1"]
+      # Is port 80 (0050) listening (0A)? The image has no wget, curl or nc, so
+      # the wget probe that was here could only ever report unhealthy.
+      test: ["CMD-SHELL", "grep -q ':0050 [0-9A-F]*:0000 0A ' /proc/net/tcp /proc/net/tcp6"]
       interval: 30s
       timeout: 10s
       retries: 6
