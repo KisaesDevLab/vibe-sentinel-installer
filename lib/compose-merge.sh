@@ -18,7 +18,12 @@ stage_modules() {
   done
   # The relay (mesh) and mesh-only (keys) overlays ship with their module and
   # are merged only when their setting is on (module_compose_files).
-  chmod -R go-rwx "$SENTINEL_ETC/modules"
+  # Readable by everyone, writable by root only. These are bind-mounted into
+  # containers that do not run as root: Postgres reads core/db-init as its own
+  # user, and with root-only files it restarted for ever ("can't open
+  # '/docker-entrypoint-initdb.d/': Permission denied"). Nothing here is
+  # secret - secrets live in $SECRETS_DIR and .env, which stay 600.
+  chmod -R u+rwX,go+rX,go-w "$SENTINEL_ETC/modules"
 }
 
 module_compose_files() { # echoes -f args for every selected module with services
