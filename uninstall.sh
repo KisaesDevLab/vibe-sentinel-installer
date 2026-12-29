@@ -109,6 +109,19 @@ export_fail() { log_err "  $*"; EXPORT_FAILURES=$((EXPORT_FAILURES + 1)); }
 
 dc() { docker compose -f "$SENTINEL_COMPOSE" --env-file "$SENTINEL_ENV_FILE" "$@"; }
 
+# The volumes are copied with the services stopped: a store that is being
+# written copies inconsistently, and a file that disappears half-way makes the
+# whole export fail. Until the teardown starts, every way out of this script
+# (a failed export, "no" at the last question, Ctrl-C) starts them again.
+STACK_STOPPED=0
+resume_stack() {
+  [ "$STACK_STOPPED" -eq 1 ] || return 0
+  STACK_STOPPED=0
+  log "Starting the services again: nothing was removed."
+  dc start >/dev/null 2>&1 || log_warn "Some services did not start: sudo docker compose -f $SENTINEL_COMPOSE --env-file $SENTINEL_ENV_FILE start"
+}
+trap resume_stack EXIT
+
 # Archiving image: the deployment's own Postgres image (busybox tar/gzip, and
 # digest-pinned whenever the manifest is), rather than an unpinned alpine:3.
 ARCHIVE_IMAGE="$(grep -m1 '^IMG_POSTGRES=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
@@ -187,6 +200,9 @@ export_data() {
   # --- 2. Every volume, as a tarball -------------------------------------
   mkdir -p "$target/volumes"
   local vols v
+  log "Stopping the services so their data can be copied whole."
+  STACK_STOPPED=1
+  dc stop >/dev/null 2>&1 || log_warn "  some services did not stop; copying anyway"
   vols="$(docker volume ls --format '{{.Name}}' | grep '^vibe-sentinel_' || true)"
   if [ -n "$vols" ]; then
     for v in $vols; do
@@ -302,6 +318,7 @@ fi
 # ---------------------------------------------------------------------------
 # Teardown — reverse of the §2.6 install order, so dependents go first
 # ---------------------------------------------------------------------------
+STACK_STOPPED=0   # past the last question: do not start anything again
 REMOVE_VOLUMES=0
 [ "$KEEP_DATA" -eq 1 ] || REMOVE_VOLUMES=1
 export REMOVE_VOLUMES SENTINEL_ETC SENTINEL_COMPOSE SENTINEL_ENV_FILE
