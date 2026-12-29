@@ -93,9 +93,11 @@ if [ -z "$TOKEN" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# authentik REST helper: prints the body, leaves the status in AK_HTTP.
+# authentik REST helper: prints the body. Callers read it with $(ak ...), a
+# subshell, so the status goes through a file; ak_ok puts it in AK_HTTP.
 # ---------------------------------------------------------------------------
 AK_HTTP=""
+AK_STATUS="$(mktemp)"; trap 'rm -f "$AK_STATUS"' EXIT
 ak() { # METHOD path [json-body]
   local method="$1" path="$2" body="${3:-}" tmp
   tmp="$(mktemp)"
@@ -106,11 +108,11 @@ ak() { # METHOD path [json-body]
   # capture needs the fallback. The token (header file via process
   # substitution) and the body (stdin) stay off the command line.
   AK_HTTP="$(printf '%s' "$body" | curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") 2>/dev/null)" || true
-  AK_HTTP="${AK_HTTP:-000}"
+  printf '%s' "${AK_HTTP:-000}" >"$AK_STATUS"
   cat "$tmp"; rm -f "$tmp"
 }
 
-ak_ok() { case "$AK_HTTP" in 2*) return 0;; *) return 1;; esac; }
+ak_ok() { AK_HTTP="$(cat "$AK_STATUS")"; case "$AK_HTTP" in 2*) return 0;; *) return 1;; esac; }
 
 ak_die() { # what body
   die "Authentik API: $1 failed (HTTP $AK_HTTP)." \
