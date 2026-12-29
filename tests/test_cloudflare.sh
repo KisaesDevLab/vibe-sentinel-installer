@@ -15,7 +15,9 @@ docker() { :; }
 # Fake Cloudflare API. The token decides what it may do:
 #   good   - every permission
 #   nowaf  - everything except Zone WAF (rulesets)
+#   nozset - everything except Zone Settings
 #   bad    - not a valid token
+# settings/grpc is refused for EVERY token: Cloudflare does not document it.
 curl() {
   local a token="" method=GET url=""
   for a in "$@"; do
@@ -31,6 +33,8 @@ curl() {
     */user/tokens/verify) echo '{"success":true}' ;;
     */zones\?name=*) echo '{"success":true,"result":[{"id":"z1","account":{"id":"a1"}}]}' ;;
     */rulesets) if [ "$token" = "nowaf" ]; then echo '{"success":false}'; else echo '{"success":true}'; fi ;;
+    */settings/grpc) echo '{"success":false,"errors":[{"message":"Undefined zone setting: grpc"}]}' ;;
+    */settings/*) if [ "$token" = "nozset" ]; then echo '{"success":false}'; else echo '{"success":true}'; fi ;;
     */dns_records) echo '{"success":true,"result":{"id":"r1"}}' ;;
     *) echo '{"success":true,"result":[]}' ;;
   esac
@@ -48,7 +52,7 @@ test_keys_in_tunnel_mode_needs_waf() {
 }
 
 test_mesh_needs_zone_settings_and_edge_recommends_workers() {
-  assert_contains "$(scope_ids 'core mesh' tunnel)" "settings"
+  assert_contains "$(cf_required_scopes 'core mesh' tunnel)" "settings|recommended"
   assert_contains "$(cf_required_scopes 'core edge' tunnel)" "workers_scripts|recommended"
 }
 
@@ -71,6 +75,37 @@ test_check_names_the_missing_permission() {
   assert_eq 1 "$rc"
   assert_contains "$out" "Missing permission: Zone > Zone WAF > Edit"
   assert_contains "$out" "The token value stays the same"
+}
+
+test_zone_settings_is_not_judged_by_the_grpc_setting() {
+  local out rc=0
+  out="$(cf_check_scopes good example-cpa.com "core mesh" tunnel 2>&1)" || rc=$?
+  assert_eq 0 "$rc" "a complete token was refused"
+  assert_contains "$out" "Permission OK: Zone > Zone Settings > Edit"
+}
+
+test_missing_zone_settings_warns_and_does_not_stop() {
+  local out rc=0
+  out="$(cf_check_scopes nozset example-cpa.com "core mesh" tunnel 2>&1)" || rc=$?
+  assert_eq 0 "$rc" "a recommended permission stopped the check"
+  assert_contains "$out" "Missing recommended permission: Zone > Zone Settings > Edit"
+}
+
+test_enable_grpc_never_stops_the_install() {
+  # shellcheck source=lib/cloudflare.sh
+  . "$INSTALLER_ROOT/lib/cloudflare.sh"
+  local out answer
+  # shellcheck disable=SC2034  # read by cf_enable_grpc
+  CF_ZONE_ID=z1 DOMAIN=example-cpa.com
+  for answer in '{"success":false,"errors":[{"message":"Undefined zone setting: grpc"}]}' 'not json' ''; do
+    out="$(cf_api_call() { printf '%s' "$answer"; [ -n "$answer" ]; }; set -euo pipefail; cf_enable_grpc 2>&1; echo "went on")"
+    assert_contains "$out" "example-cpa.com > Network > gRPC > On"
+    assert_contains "$out" "went on"
+    assert_not_contains "$out" "gRPC proxying: on"
+  done
+  out="$(cf_api_call() { echo '{"success":true}'; }; cf_enable_grpc 2>&1)"
+  assert_contains "$out" "Zone gRPC proxying: on"
+  assert_not_contains "$out" "by hand"
 }
 
 test_missing_permission_for_an_unused_module_is_not_checked() {

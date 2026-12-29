@@ -64,7 +64,7 @@ firm's account under Account Resources and its zone under Zone Resources.
 | Account > Cloudflare Tunnel > Edit | always | Creating and configuring the tunnel |
 | Account > Access: Apps and Policies > Edit | always | Dashboards behind an Access login |
 | Zone > Zone WAF > Edit | `keys` in tunnel mode | The rate limits on Vaultwarden's login |
-| Zone > Zone Settings > Edit | `mesh` | Turning on gRPC, without which NetBird will not work |
+| Zone > Zone Settings > Edit | `mesh` (recommended) | Trying to turn on gRPC, without which NetBird will not work. If the installer says it could not, turn it on once by hand: the domain > Network > gRPC |
 | Account > Workers Scripts > Edit | `edge` (recommended) | The CrowdSec bouncer Worker |
 | Zone > Workers Routes > Edit | `edge` (recommended) | Routing the hostnames through it |
 

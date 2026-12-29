@@ -46,10 +46,10 @@
       "group": "Zone",
       "permission": "Zone Settings",
       "level": "Edit",
-      "required": true,
+      "required": false,
       "probe": "settings",
       "when": { "module": "mesh" },
-      "why": "turns on the zone's gRPC setting, which NetBird (the mesh) needs"
+      "why": "lets the installer try to turn on the zone's gRPC setting, which NetBird (the mesh) needs; otherwise turn it on by hand: the domain > Network > gRPC"
     },
     {
       "id": "workers_scripts",

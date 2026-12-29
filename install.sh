@@ -324,7 +324,7 @@ cf_discover_zone "$DOMAIN"
 TUNNEL_ID="$(cf_ensure_tunnel "vibe-sentinel-$(printf '%s' "$DOMAIN" | tr '.' '-')")"
 cf_configure_tunnel_ingress "$TUNNEL_ID" "$VW_MODE"
 # Only NetBird needs the zone's gRPC setting, and only then does the token
-# carry Zone Settings (preflight/cloudflare-scopes.json).
+# carry Zone Settings (preflight/cloudflare-scopes.json). Never fatal.
 if module_selected mesh; then
   cf_enable_grpc
 fi
