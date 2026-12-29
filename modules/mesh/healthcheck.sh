@@ -12,6 +12,8 @@ for svc in netbird-management netbird-signal netbird-dashboard; do
     echo "FAIL $svc"; ok=1
   elif container_restart_looping "$cid"; then
     echo "FAIL $svc (keeps restarting)"; ok=1
+  elif health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid")"; [ "${health:-healthy}" != "healthy" ]; then
+    echo "FAIL $svc ($health)"; ok=1
   else
     echo "OK   $svc"
   fi
