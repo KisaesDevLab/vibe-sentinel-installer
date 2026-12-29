@@ -143,13 +143,19 @@ cf_configure_tunnel_ingress() { # tunnel-id vaultwarden-mode
 
 # ---------------------------------------------------------------------------
 # Zone gRPC setting — required for NetBird management/signal through the proxy.
+# Cloudflare documents this switch in the dashboard only, so a refused API call
+# is a step for a person, not a reason to abandon the install halfway: warn
+# with the exact clicks and carry on. Always returns 0.
 # ---------------------------------------------------------------------------
 cf_enable_grpc() {
   local resp
-  resp="$(cf_api_call PATCH "/zones/$CF_ZONE_ID/settings/grpc" '{"value":"on"}')"
-  printf '%s' "$resp" | cf_ok || die "Failed to enable gRPC proxying on the zone." \
-    "The API token needs Zone Settings:Edit. NetBird management/signal will not work without it."
-  log_ok "Zone gRPC proxying: on"
+  resp="$(cf_api_call PATCH "/zones/$CF_ZONE_ID/settings/grpc" '{"value":"on"}' || true)"
+  if printf '%s' "$resp" | cf_ok; then
+    log_ok "Zone gRPC proxying: on"
+    return 0
+  fi
+  log_warn "gRPC could not be switched on through Cloudflare's API ($(printf '%s' "$resp" | jq -r '[.errors[]?.message] | join("; ") | if . == "" then "no reason given" else . end' 2>/dev/null || echo "no readable answer"))."
+  log_warn "Check it by hand, once: dash.cloudflare.com > ${DOMAIN:-the domain} > Network > gRPC > On. If it is already on, nothing is needed. Until it is on, computers cannot join the mesh (NetBird); the rest of Sentinel is not affected."
 }
 
 # ---------------------------------------------------------------------------

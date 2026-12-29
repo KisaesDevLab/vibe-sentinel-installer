@@ -60,7 +60,10 @@ _cf_scope_probe() { # probe-id zone-id account-id domain -> 0 ok
     tunnel)          _cfp_call GET "/accounts/$account_id/cfd_tunnel?is_deleted=false&per_page=1" | _cfp_success ;;
     access)          _cfp_call GET "/accounts/$account_id/access/apps?per_page=1" | _cfp_success ;;
     waf)             _cfp_call GET "/zones/$zone_id/rulesets" | _cfp_success ;;
-    settings)        _cfp_call GET "/zones/$zone_id/settings/grpc" | _cfp_success ;;
+    # Read a documented setting, never settings/grpc: Cloudflare documents the
+    # gRPC switch only in its dashboard, so an error there says nothing about
+    # the token (it failed tokens that do have Zone Settings:Edit).
+    settings)        _cfp_call GET "/zones/$zone_id/settings/ssl" | _cfp_success ;;
     workers_scripts) _cfp_call GET "/accounts/$account_id/workers/scripts" | _cfp_success ;;
     workers_routes)  _cfp_call GET "/zones/$zone_id/workers/routes" | _cfp_success ;;
     *) return 1 ;;

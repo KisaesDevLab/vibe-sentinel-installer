@@ -44,7 +44,7 @@ cf_bypass_machine_endpoint "NetBird Signal (machine)"     "nb-signal.$DOMAIN"
 
 # Dashboards remain behind Access (created at install by install.sh):
 #   sentinel.$DOMAIN, wazuh.$DOMAIN, nb-admin.$DOMAIN
-log_ok "Mesh bootstrap path configured: gRPC on, http2Origin ingress, Access bypass on machine endpoints only."
+log_ok "Mesh bootstrap path configured: http2Origin ingress, Access bypass on machine endpoints only."
 log    "The bypass list is monitored — any change raises SENT-V-SENT-001."
 
 # 3. Render management.json placeholders (idempotent): the firm domain and
