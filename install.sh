@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh — Vibe Sentinel standalone appliance installer (plan §2.5/§2.6).
 #
-#   curl -fsSL https://get.vibesentinel.app/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/KisaesDevLab/vibe-sentinel-installer/main/install.sh | sudo bash
 #   # or, from a checkout:
 #   sudo bash install.sh [--modules core,runtime,edge,...] [--unattended --config firm.json]
 #   sudo bash install.sh --preflight-only          # check the saved answers; change nothing
@@ -292,6 +292,7 @@ run_preflight dns.sh        preflight_dns        || PREFLIGHT_B_FAILED=1
 run_preflight cloudflare.sh preflight_cloudflare || PREFLIGHT_B_FAILED=1
 run_preflight smtp.sh       preflight_smtp       || PREFLIGHT_B_FAILED=1
 run_preflight identity.sh   preflight_identity   || PREFLIGHT_B_FAILED=1
+run_preflight images.sh     preflight_images     || PREFLIGHT_B_FAILED=1
 
 # Image pins: loud warning for every unpinned image; REQUIRE_PINNED_IMAGES=1
 # refuses here, before anything is generated or provisioned.
@@ -437,7 +438,7 @@ if provision_break_glass; then
     printf '\nWrite the credential above down now — it cannot be shown again.\nPress Enter to continue the install: '
     read -r _
   else
-    warn "Unattended install: the break-glass credential is above in this transcript. Capture it and clear the transcript."
+    log_warn "Unattended install: the break-glass credential is above in this transcript. Capture it and clear the transcript."
   fi
 else
   die "Break-glass provisioning failed. The stack is up but has no recovery account; fix this before handing the system over: pnpm break-glass --email <qi-email>"

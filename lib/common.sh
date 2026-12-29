@@ -21,6 +21,18 @@ if [ -z "${INSTALLER_ROOT:-}" ]; then
 fi
 MANIFEST_FILE="${MANIFEST_FILE:-$INSTALLER_ROOT/versions/manifest.json}"
 
+# Sentinel's own images may be private. On a Vibe Appliance the GitHub token
+# for them is saved in the console, in the Appliance's own Docker config, which
+# plain docker commands do not read. Use it unless root is signed in to ghcr.io
+# already or the caller chose a config. DOCKER_CONFIG replaces ~/.docker; the
+# Appliance copies root's other registry sign-ins into its file.
+_appliance_docker="${VIBE_DIR:-/opt/vibe}/docker"
+if [ -z "${DOCKER_CONFIG:-}" ] && [ -r "$_appliance_docker/config.json" ] \
+   && ! grep -q '"ghcr.io"' "${HOME:-/root}/.docker/config.json" 2>/dev/null; then
+  export DOCKER_CONFIG="$_appliance_docker"
+fi
+unset _appliance_docker
+
 # All known modules, install order irrelevant here (ordering is in install.sh)
 # These three are read by the scripts that source this file.
 # shellcheck disable=SC2034
