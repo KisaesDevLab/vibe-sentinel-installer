@@ -154,6 +154,7 @@ dns_setup() { # records-json
   printf '{"firm":{"domain":"example-cpa.com"}}' >"$SENTINEL_CONFIG"
   # shellcheck disable=SC2034  # read by lib/cloudflare.sh
   CF_ZONE_ID=z1
+  # shellcheck disable=SC2329  # called by the code under test
   cf_api_call() { dns_api "$@"; }
   _cfp_call() { dns_api "$@"; }
 }
