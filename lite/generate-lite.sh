@@ -103,7 +103,7 @@ fi
 # The manager is reached by NAME over the mesh — NetBird DNS resolves the §2.6
 # hostnames to mesh IPs, so a mesh IP change does not invalidate every bundle.
 WAZUH_MANAGER_HOST="sentinel.$DOMAIN"
-PRINT_HOST="print.$DOMAIN"
+PRINT_HOST="sentinel-print.$DOMAIN"
 VAULT_HOST="vault.$DOMAIN"
 
 # ---------------------------------------------------------------------------

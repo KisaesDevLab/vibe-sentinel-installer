@@ -137,4 +137,65 @@ test_wizard_enter_rechecks_the_same_token() {
   assert_eq 2 "$(grep -c 'Missing permission: Zone > Zone WAF' "$T_TMP/o")"
 }
 
+# --- DNS names ---------------------------------------------------------------
+# A stand-in zone: $T_TMP/dns.json holds the records.
+dns_api() { # METHOD path [body]
+  printf '%s %s\n' "$1" "$2" >>"$T_TMP/dnscalls"
+  local n; n="$(printf '%s' "$2" | sed -n 's/.*name=\([^&]*\).*/\1/p')"
+  case "$1 $2" in
+    "GET /zones?name="*) echo '{"success":true,"result":[{"id":"z1"}]}' ;;
+    GET*) jq -c --arg n "$n" '{success:true, result:[.[] | select(.name == $n)]}' "$T_TMP/dns.json" ;;
+    *) echo '{"success":true,"result":{"id":"new"}}' ;;
+  esac
+}
+dns_setup() { # records-json
+  . "$INSTALLER_ROOT/lib/cloudflare.sh"
+  printf '%s' "$1" >"$T_TMP/dns.json"; : >"$T_TMP/dnscalls"
+  printf '{"firm":{"domain":"example-cpa.com"}}' >"$SENTINEL_CONFIG"
+  # shellcheck disable=SC2034  # read by lib/cloudflare.sh
+  CF_ZONE_ID=z1
+  # shellcheck disable=SC2329  # called by the code under test
+  cf_api_call() { dns_api "$@"; }
+  _cfp_call() { dns_api "$@"; }
+}
+OURS='"comment":"managed by vibe-sentinel-installer"'
+
+test_another_appliances_print_name_is_left_alone() { (
+  dns_setup '[{"id":"p","name":"print.example-cpa.com","type":"CNAME","content":"other.cfargotunnel.com"}]'
+  out="$(preflight_hostnames good example-cpa.com tunnel 2>&1)"; assert_eq 0 "$?" "$out"
+  cf_provision_hostnames t1 127.0.0.1 tunnel >/dev/null 2>&1; assert_eq 0 "$?"
+  assert_eq 9 "$(grep -c '^POST' "$T_TMP/dnscalls")"
+  assert_not_contains "$(cat "$T_TMP/dnscalls")" "name=print.example-cpa.com"
+exit "$_t_failed" ) || _t_failed=1; }
+
+test_a_name_in_use_is_named_before_anything_changes() { (
+  dns_setup '[{"id":"s","name":"status.example-cpa.com","type":"CNAME","content":"stats.example.net","comment":null}]'
+  rc=0; out="$(preflight_hostnames good example-cpa.com tunnel 2>&1)" || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" "status.example-cpa.com is already used by something else (CNAME → stats.example.net)"
+  assert_eq "" "$(grep -v '^GET' "$T_TMP/dnscalls")"
+exit "$_t_failed" ) || _t_failed=1; }
+
+test_a_record_we_did_not_make_is_never_replaced() { (
+  dns_setup '[{"id":"s","name":"status.example-cpa.com","type":"CNAME","content":"stats.example.net"}]'
+  rc=0; out="$( (cf_ensure_dns_record status.example-cpa.com CNAME t1.cfargotunnel.com true) 2>&1)" || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" "It was left as it is"
+  assert_eq "" "$(grep -v '^GET' "$T_TMP/dnscalls")"
+exit "$_t_failed" ) || _t_failed=1; }
+
+test_our_own_records_are_updated_on_a_rerun() { (
+  dns_setup "[{\"id\":\"s\",\"name\":\"sentinel.example-cpa.com\",\"type\":\"CNAME\",\"content\":\"old.cfargotunnel.com\",$OURS}]"
+  assert_ok preflight_hostnames good example-cpa.com tunnel
+  cf_ensure_dns_record sentinel.example-cpa.com CNAME t1.cfargotunnel.com true >/dev/null 2>&1
+  assert_contains "$(cat "$T_TMP/dnscalls")" "PUT /zones/z1/dns_records/s"
+exit "$_t_failed" ) || _t_failed=1; }
+
+test_our_record_of_another_type_is_replaced() { (
+  dns_setup "[{\"id\":\"v\",\"name\":\"vault.example-cpa.com\",\"type\":\"A\",\"content\":\"100.64.0.1\",$OURS}]"
+  cf_ensure_dns_record vault.example-cpa.com CNAME t1.cfargotunnel.com true >/dev/null 2>&1
+  assert_contains "$(cat "$T_TMP/dnscalls")" "DELETE /zones/z1/dns_records/v"
+  assert_contains "$(cat "$T_TMP/dnscalls")" "POST /zones/z1/dns_records"
+exit "$_t_failed" ) || _t_failed=1; }
+
 run_tests

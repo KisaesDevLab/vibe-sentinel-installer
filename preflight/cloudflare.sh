@@ -123,6 +123,29 @@ cf_check_scopes() {
   return 0
 }
 
+# preflight_hostnames <token> <domain> <vaultwarden-mode>
+# Every name Sentinel needs is free or already Sentinel's. Read-only.
+preflight_hostnames() {
+  CFP_TOKEN="$1"
+  local domain="$2" vw_mode="$3" zone_id h _via resp foreign failed=0
+  zone_id="$(_cfp_call GET "/zones?name=${domain}" | jq -r '.result[0].id // empty' 2>/dev/null)"
+  while read -r h _via; do
+    resp="$(_cfp_call GET "/zones/$zone_id/dns_records?name=$h.$domain&per_page=100")"
+    if ! printf '%s' "$resp" | _cfp_success; then
+      pf_fail "Could not check whether $h.$domain is free in Cloudflare DNS." \
+        "Run the check again in a minute; if it stays, check the token's Zone > DNS > Edit permission."
+      failed=1; continue
+    fi
+    foreign="$(printf '%s' "$resp" | cf_foreign_records)"
+    [ -n "$foreign" ] || continue
+    pf_fail "$h.$domain is already used by something else ($foreign). Sentinel needs that name and will not replace it." \
+      "If nothing uses it any more, delete that record in Cloudflare ($domain > DNS > Records). If it is in use, move that service to another name first."
+    failed=1
+  done < <(cf_hostnames "$vw_mode")
+  [ "$failed" -eq 0 ] || return 1
+  pf_pass "Every hostname Sentinel needs under $domain is free or already Sentinel's."
+}
+
 preflight_cloudflare() { # uses config: .firm.domain, .cloudflare.api_token, modules
   local token domain
   token="$(config_get '.cloudflare.api_token')"
@@ -132,6 +155,8 @@ preflight_cloudflare() { # uses config: .firm.domain, .cloudflare.api_token, mod
       "sudo bash ${INSTALLER_ROOT:-.}/install.sh --reconfigure cloudflare"
     return 1
   fi
-  cf_check_scopes "$token" "$domain" "${SELECTED_MODULES:-core}" \
-    "$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')"
+  local vw_mode
+  vw_mode="$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')"
+  cf_check_scopes "$token" "$domain" "${SELECTED_MODULES:-core}" "$vw_mode" || return 1
+  preflight_hostnames "$token" "$domain" "$vw_mode"
 }

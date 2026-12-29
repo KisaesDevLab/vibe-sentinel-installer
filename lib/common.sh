@@ -175,3 +175,27 @@ appliance_caddy_present() {
 random_secret() { # [bytes]
   openssl rand -hex "${1:-32}"
 }
+
+# ---------------------------------------------------------------------------
+# Hostnames under the firm domain (plan §2.6): the ONE list, used to check them
+# (preflight/cloudflare.sh) and to create them (lib/cloudflare.sh).
+# The print module is sentinel-print., NOT print.: that name is Vibe Print's on
+# a Vibe Appliance, and a firm can run both under one domain.
+# ---------------------------------------------------------------------------
+cf_hostnames() { # vaultwarden-mode -> lines of "<name> tunnel|mesh"
+  local h
+  for h in sentinel wazuh nb nb-signal nb-admin status; do echo "$h tunnel"; done
+  if [ "$1" = "mesh_only" ]; then echo "vault mesh"; else echo "vault tunnel"; fi
+  echo "sentinel-print mesh"
+  echo "ntfy mesh"
+}
+
+# stdin: a Cloudflare dns_records answer. Prints the address records this
+# installer did not make ("CNAME → host"), nothing when the name is free or
+# ours. TXT, MX and the like can share a name with ours only when ours is an A
+# record; for a CNAME Cloudflare itself refuses and says so.
+cf_foreign_records() {
+  jq -r '[.result[]? | select(.type | IN("A","AAAA","CNAME"))
+          | select(((.comment // "") | startswith("managed by vibe-sentinel-installer")) | not)
+          | "\(.type) → \(.content)"] | join(", ")' 2>/dev/null
+}
