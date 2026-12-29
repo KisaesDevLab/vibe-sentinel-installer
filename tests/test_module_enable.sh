@@ -18,7 +18,7 @@ compose_cmd() { echo "up" >>"$CALLS"; }
 config_get() { echo "$VW"; }
 mesh_identity_ready() { return "$IDP"; }
 sleep() { :; }
-bash() { echo "$(basename "$1")" >>"$CALLS"; }
+bash() { basename "$1" >>"$CALLS"; }
 cmd_health() { echo health >>"$CALLS"; [ "$(grep -c health "$CALLS")" -gt "$UNTIL" ]; }
 
 enable() { : >"$CALLS"; cmd_enable "$1"; }

@@ -12,6 +12,7 @@
 
 export SELECTED_MODULES="core edge"
 timeout() { shift; "$@"; }
+# shellcheck disable=SC2032  # timeout is the function above, so it does call this one
 docker() {
   [ "$1 $2" = "image inspect" ] && return 1
   echo "$3" >>"$T_TMP/asked"

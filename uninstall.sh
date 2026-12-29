@@ -13,6 +13,7 @@
 # and several of those must be retained for years after the tool is gone
 # (§2.4: incident records, reports, attestations, and evidence are retained
 # indefinitely; they are the compliance record). This script exports everything
+# (except Wazuh's downloaded, public vulnerability database)
 # BEFORE it removes anything, and it will not remove volumes unless the export
 # succeeded or the operator explicitly waives it.
 set -euo pipefail
@@ -210,7 +211,10 @@ export_data() {
       # Wazuh's downloaded vulnerability database: about 10 GB, public, and
       # fetched again by the next install. Everything else is kept.
       local skip=()
-      [ "$v" != "vibe-sentinel_wazuh-queue" ] || skip=(--exclude=./vd --exclude=./vd_updater)
+      if [ "$v" = "vibe-sentinel_wazuh-queue" ]; then
+        skip=(--exclude=./vd --exclude=./vd_updater)
+        log "  (without Wazuh's public vulnerability database, about 10 GB; an install downloads it again)"
+      fi
       if docker run --rm --entrypoint tar -v "$v:/src:ro" -v "$target/volumes:/out" "$ARCHIVE_IMAGE" \
            czf "/out/${v}.tar.gz" "${skip[@]}" -C /src . >/dev/null; then
         log_ok "  $v → volumes/${v}.tar.gz ($(du -h "$target/volumes/${v}.tar.gz" | cut -f1))"
@@ -258,7 +262,7 @@ export_data() {
       exported_at: $at,
       contents: {
         "postgres/": "pg_dump -Fc per database: sentinel (compliance record: incidents, risk assessment, attestations, evidence, disclosure log), vaultwarden (password vault), plus authentik (identity config) and vibe_print (print audit trail) only on installs that predate Decision 27 / 2026-08-28. Restore with pg_restore. globals.sql holds roles and grants.",
-        "volumes/": "One tar.gz per docker volume, including the Wazuh indexer event store, Uptime Kuma history, NetBird state, and Vaultwarden attachments and rsa_key*.",
+        "volumes/": "One tar.gz per docker volume, including the Wazuh indexer event store (but not Wazuh\u0027s public vulnerability database, which an install downloads again), Uptime Kuma history, NetBird state, and Vaultwarden attachments and rsa_key*.",
         "host-data.tar.gz": "Certificates, module state, and the preflight risk register from /var/lib/vibe-sentinel.",
         "etc-vibe-sentinel.tar.gz": "Config, .env, and docker secrets. CONTAINS CREDENTIALS — mode 600. Store encrypted."
       },
@@ -379,6 +383,13 @@ else
 fi
 
 hr 2>/dev/null || true
+# On a Vibe Appliance the console cannot see /etc/vibe-sentinel and would go on
+# refusing to set Sentinel up again.
+appliance_module="${VIBE_APPLIANCE_DIR:-/opt/vibe/appliance}/lib/sentinel-module.sh"
+if [ -f "$appliance_module" ] && ! VIBE_SENTINEL_ACTION=refresh bash "$appliance_module" >/dev/null 2>&1; then
+  log_warn "The Vibe Appliance console may still show Sentinel as installed. Fix: sudo bash /opt/vibe/appliance/doctor.sh"
+fi
+
 log_ok "Vibe Sentinel removed from $(hostname -f 2>/dev/null || hostname)."
 [ -n "$EXPORT_PATH" ] && log "Data export: $EXPORT_PATH — move it somewhere encrypted and off this host."
 cat <<EOF
