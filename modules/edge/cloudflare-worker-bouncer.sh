@@ -51,4 +51,5 @@ for host in "sentinel.$DOMAIN" "nb.$DOMAIN" "nb-signal.$DOMAIN" "vault.$DOMAIN";
     -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") -H "Content-Type: application/json" \
     --data "{\"pattern\":\"$host/*\",\"script\":\"$WORKER_NAME\"}" >/dev/null || true
 done
-echo "[edge] Workers-based Cloudflare bouncer deployed (routes on machine-facing + dashboard hostnames)"
+echo "[edge] Cloudflare Worker and its routes are in place, but the Worker is still a pass-through placeholder:"
+echo "[edge] it blocks nobody at Cloudflare yet. Cloudflare Access, the vault rate limits and CrowdSec on this host are what protects these names."

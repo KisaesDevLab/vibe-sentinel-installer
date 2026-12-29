@@ -17,4 +17,14 @@ test_staged_modules_are_readable_but_not_writable_by_others() {
   assert_eq "" "$bad"
 }
 
+test_mesh_config_is_rendered_on_every_staging() {
+  local f="$SENTINEL_ETC/modules/mesh/management.json"
+  export SELECTED_MODULES="core mesh"
+  printf '{"firm":{"domain":"firm.example"}}' >"$SENTINEL_CONFIG"
+  printf 'IDENTITY_ISSUER_BASE=https://auth.firm.example/auth\n' >"$SENTINEL_ENV_FILE"
+  stage_modules; stage_modules
+  assert_eq 0 "$(grep -c '__SENTINEL_DOMAIN__\|__IDENTITY_ISSUER_BASE__' "$f")"
+  assert_contains "$(cat "$f")" "https://auth.firm.example/auth/application/o/netbird/"
+}
+
 run_tests

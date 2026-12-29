@@ -487,16 +487,20 @@ fi
 
 # 10. Mesh (NetBird + Access bypass policies + DNS + OIDC client in Vibe Auth)
 if module_selected mesh; then
-  up netbird-management netbird-signal netbird-dashboard
-  wait_healthy "NetBird management/signal" 300 \
-    "NetBird management or signal failed to start — sudo docker compose -p vibe-sentinel logs netbird-management netbird-signal" \
-    check_all_healthy netbird-management netbird-signal
   bash "$SENTINEL_ETC/modules/mesh/setup-cloudflare.sh"
   # NetBird authenticates directly against the firm's Authentik (Decision 29).
   # With an API token this creates the provider; without one it prints the
-  # manual steps. Either way the mesh is up, so a failure here is a warning.
+  # manual steps. Before the start: management exits while it is missing.
   bash "$SENTINEL_ETC/modules/mesh/setup-identity.sh" || \
     log_warn "NetBird's OIDC client in Authentik could not be set up automatically — follow the manual steps printed above (modules/mesh/setup-identity.sh)."
+  up netbird-management netbird-signal netbird-dashboard
+  if mesh_identity_ready; then
+    wait_healthy "NetBird management/signal" 300 \
+      "NetBird management or signal failed to start — sudo docker compose -p vibe-sentinel logs netbird-management netbird-signal" \
+      check_all_healthy netbird-management netbird-signal
+  else
+    log_warn "The mesh is NOT running yet: NetBird cannot start until its sign-in entry exists in Vibe Auth's Authentik. The rest of Sentinel continues without it. Do the steps printed above, then: sudo bash $INSTALLER_ROOT/modules/module.sh enable mesh"
+  fi
   # Rebind mesh-only listeners to the real mesh IP now that the mesh exists.
   MESH_IP="$(ip -4 addr show wt0 2>/dev/null | awk '/inet /{sub(/\/.*/,"",$2); print $2; exit}')"
   if [ -n "${MESH_IP:-}" ]; then

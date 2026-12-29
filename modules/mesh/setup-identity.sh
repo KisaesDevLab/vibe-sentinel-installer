@@ -22,8 +22,8 @@
 # Conservative by design: fetch-then-create, PATCH only the fields it owns,
 # never delete. Idempotent: safe on every install and upgrade.
 #
-# Without AUTHENTIK_API_TOKEN it prints the manual steps and exits 0 - the
-# mesh is up either way and install.sh treats this step as a warning.
+# Without AUTHENTIK_API_TOKEN it prints the manual steps and exits 0.
+# netbird-management does not start until the entry exists.
 set -euo pipefail
 
 SENTINEL_ETC="${SENTINEL_ETC:-/etc/vibe-sentinel}"
@@ -80,8 +80,8 @@ print_manual_steps() {
    4. Confirm ${ISSUER}.well-known/openid-configuration lists a
       device_authorization_endpoint, then restart netbird-management.
 
-  Or give the installer a view-only API token (wizard: Identity section) and
-  re-run this script: bash $SENTINEL_ETC/modules/mesh/setup-identity.sh
+  Or give the installer an API token that may change providers, applications
+  and brands (install.sh --reconfigure vibe-auth) and re-run this script: bash $SENTINEL_ETC/modules/mesh/setup-identity.sh
 
 EOF
 }

@@ -24,6 +24,19 @@ stage_modules() {
   # '/docker-entrypoint-initdb.d/': Permission denied"). Nothing here is
   # secret - secrets live in $SECRETS_DIR and .env, which stay 600.
   chmod -R u+rwX,go+rX,go-w "$SENTINEL_ETC/modules"
+  ! module_selected mesh || render_mesh_config
+}
+
+# NetBird's management.json ships with placeholders. Rendered on every staging:
+# each module change stages all modules afresh, and NetBird does not start
+# with the placeholders in place.
+render_mesh_config() {
+  local f="$SENTINEL_ETC/modules/mesh/management.json" domain issuer
+  domain="$(config_get '.firm.domain')"
+  issuer="$(grep -m1 '^IDENTITY_ISSUER_BASE=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+  [ -n "$issuer" ] || die "IDENTITY_ISSUER_BASE is missing from $SENTINEL_ENV_FILE." \
+    "Decision 27: NetBird authenticates against the firm's Authentik, served by Vibe Auth. Re-run the installer so the wizard records the Vibe Auth URL."
+  sed -i -e "s/__SENTINEL_DOMAIN__/$domain/g" -e "s|__IDENTITY_ISSUER_BASE__|$issuer|g" "$f"
 }
 
 module_compose_files() { # echoes -f args for every selected module with services
