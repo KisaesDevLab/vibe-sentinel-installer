@@ -207,8 +207,12 @@ export_data() {
   if [ -n "$vols" ]; then
     for v in $vols; do
       log "  archiving volume $v"
+      # Wazuh's downloaded vulnerability database: about 10 GB, public, and
+      # fetched again by the next install. Everything else is kept.
+      local skip=()
+      [ "$v" != "vibe-sentinel_wazuh-queue" ] || skip=(--exclude=./vd --exclude=./vd_updater)
       if docker run --rm --entrypoint tar -v "$v:/src:ro" -v "$target/volumes:/out" "$ARCHIVE_IMAGE" \
-           czf "/out/${v}.tar.gz" -C /src . >/dev/null; then
+           czf "/out/${v}.tar.gz" "${skip[@]}" -C /src . >/dev/null; then
         log_ok "  $v → volumes/${v}.tar.gz ($(du -h "$target/volumes/${v}.tar.gz" | cut -f1))"
       else
         export_fail "could not archive volume $v"
