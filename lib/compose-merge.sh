@@ -22,7 +22,8 @@ stage_modules() {
   # containers that do not run as root: Postgres reads core/db-init as its own
   # user, and with root-only files it restarted for ever ("can't open
   # '/docker-entrypoint-initdb.d/': Permission denied"). Nothing here is
-  # secret - secrets live in $SECRETS_DIR and .env, which stay 600.
+  # secret - secrets live in $SECRETS_DIR and .env, which stay 600 (the one
+  # exception, management.json, is set to 600 by render_mesh_config).
   chmod -R u+rwX,go+rX,go-w "$SENTINEL_ETC/modules"
   ! module_selected mesh || render_mesh_config
 }
@@ -36,7 +37,15 @@ render_mesh_config() {
   issuer="$(grep -m1 '^IDENTITY_ISSUER_BASE=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
   [ -n "$issuer" ] || die "IDENTITY_ISSUER_BASE is missing from $SENTINEL_ENV_FILE." \
     "Decision 27: NetBird authenticates against the firm's Authentik, served by Vibe Auth. Re-run the installer so the wizard records the Vibe Auth URL."
-  sed -i -e "s/__SENTINEL_DOMAIN__/$domain/g" -e "s|__IDENTITY_ISSUER_BASE__|$issuer|g" "$f"
+  # NetBird encrypts its activity store with this key. Without one it makes one
+  # and writes it into this file, which is mounted read-only, and exits. Kept
+  # with the other secrets: a new key could not read the existing store.
+  ensure_secret_file netbird_datastore_key openssl rand -base64 32 >/dev/null
+  ( umask 077
+    sed -e "s/__SENTINEL_DOMAIN__/$domain/g" -e "s|__IDENTITY_ISSUER_BASE__|$issuer|g" "$f" \
+      | jq --rawfile key "$SECRETS_DIR/netbird_datastore_key" '.DataStoreEncryptionKey = ($key | rtrimstr("\n"))' >"$f.tmp"
+  ) || die "Could not render $f." "Check that $SENTINEL_CONFIG and $SENTINEL_ENV_FILE are readable and the disk is not full, then re-run."
+  chmod 600 "$f.tmp"; mv "$f.tmp" "$f"
 }
 
 module_compose_files() { # echoes -f args for every selected module with services

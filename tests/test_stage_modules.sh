@@ -5,6 +5,8 @@
 . "$(dirname "$0")/helpers.sh"
 # shellcheck source=lib/common.sh
 . "$INSTALLER_ROOT/lib/common.sh"
+# shellcheck source=lib/secrets.sh
+. "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
 
@@ -22,7 +24,11 @@ test_mesh_config_is_rendered_on_every_staging() {
   export SELECTED_MODULES="core mesh"
   printf '{"firm":{"domain":"firm.example"}}' >"$SENTINEL_CONFIG"
   printf 'IDENTITY_ISSUER_BASE=https://auth.firm.example/auth\n' >"$SENTINEL_ENV_FILE"
-  stage_modules; stage_modules
+  stage_modules; local key; key="$(jq -r .DataStoreEncryptionKey "$f")"; stage_modules
+  # NetBird cannot write its key itself (read-only mount), and must keep it.
+  assert_eq 32 "$(printf '%s' "$key" | base64 -d | wc -c | tr -d ' ')"
+  assert_eq "$key" "$(jq -r .DataStoreEncryptionKey "$f")"
+  assert_eq 600 "$(stat -c %a "$f")"
   assert_eq 0 "$(grep -c '__SENTINEL_DOMAIN__\|__IDENTITY_ISSUER_BASE__' "$f")"
   assert_contains "$(cat "$f")" "https://auth.firm.example/auth/application/o/netbird/"
 }
