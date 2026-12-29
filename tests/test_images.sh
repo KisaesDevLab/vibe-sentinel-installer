@@ -15,8 +15,12 @@ timeout() { shift; "$@"; }
 # shellcheck disable=SC2032  # timeout is the function above, so it does call this one
 docker() {
   [ "$1 $2" = "image inspect" ] && return 1
-  echo "$3" >>"$T_TMP/asked"
-  case "$MODE:$3" in
+  if [ "$1 $2" = "buildx version" ]; then [ -z "${NO_BUILDX:-}" ]; return; fi
+  local ref="${!#}"
+  echo "$1 $ref" >>"$T_TMP/asked"
+  case "$MODE:$ref" in
+    limited:*ghcr.io*)       : ;;
+    limited:*)               echo "ERROR: unexpected status from HEAD request to https://registry-1.docker.io/v2/x: 429 Too Many Requests" >&2; return 1 ;;
     private:*vibe-sentinel*) echo "unauthorized: authentication required" >&2; return 1 ;;
     gone:*crowdsec*)         echo "no such manifest: $3" >&2; return 1 ;;
     offline:*)               echo "dial tcp: i/o timeout" >&2; return 1 ;;
@@ -56,6 +60,29 @@ test_no_network_is_not_called_private() {
   assert_eq 1 "$rc"
   assert_contains "$out" "Could not ask the registry"
   assert_not_contains "$out" "refused"
+}
+
+test_the_download_limit_is_named_and_not_retried() {
+  : >"$T_TMP/asked"; local out rc=0
+  out="$(MODE=limited preflight_images 2>&1)" || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" "too many requests from this network"
+  assert_contains "$out" "Wait an hour"
+  assert_not_contains "$out" "network problem"
+  assert_eq "" "$(sort "$T_TMP/asked" | uniq -d)" "asked twice"
+}
+
+test_an_unknown_failure_shows_the_registrys_own_words() {
+  assert_contains "$(MODE=offline preflight_images 2>&1)" "dial tcp: i/o timeout"
+}
+
+test_asks_the_light_way_and_falls_back_without_buildx() {
+  : >"$T_TMP/asked"
+  MODE=ok preflight_images >/dev/null 2>&1
+  assert_eq "buildx" "$(cut -d' ' -f1 "$T_TMP/asked" | sort -u)"
+  : >"$T_TMP/asked"
+  assert_contains "$(NO_BUILDX=1 MODE=ok preflight_images 2>&1)" "Every image can be downloaded"
+  assert_eq "manifest" "$(cut -d' ' -f1 "$T_TMP/asked" | sort -u)"
 }
 
 test_the_appliance_token_is_used_unless_root_is_signed_in() {
