@@ -344,6 +344,9 @@ fi
 
 # Anything the module scripts missed.
 docker compose -f "$SENTINEL_COMPOSE" --env-file "$SENTINEL_ENV_FILE" down --remove-orphans 2>/dev/null || true
+# install.sh renders both again. Left behind, they say Sentinel is installed
+# (the Vibe Appliance console reads them), and Set up is refused.
+rm -f "$SENTINEL_COMPOSE" "$SENTINEL_ETC/.install-complete"
 docker network rm vibe-sentinel 2>/dev/null || true
 
 if [ "$REMOVE_VOLUMES" -eq 1 ]; then
