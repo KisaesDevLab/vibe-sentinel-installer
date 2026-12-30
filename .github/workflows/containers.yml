@@ -32,11 +32,18 @@ jobs:
           id="$(dc ps -aq falco)"
           state="$(docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "$id")"
           echo "falco: $state"
-          docker run --rm alpine:3.20 cat /etc/shadow >/dev/null
+          docker run -d --name falco-target alpine:3.20 sleep 120 >/dev/null
           sleep 5
-          dc logs --no-color falco | tail -40
+          docker exec falco-target cat /etc/shadow >/dev/null
+          sleep 5
+          dc logs --no-color falco | grep -vE 'INFO|├|└' | cut -c1-900 | tail -30
+          dc logs --no-color falcosidekick | tail -10
           [ "$state" = "running restarts=0" ]
-          dc logs --no-color falco | grep -q 'Read sensitive file'
+          # The alert names the container (Sentinel's rules need that) ...
+          dc logs --no-color falco | grep 'Read sensitive file' | grep -q '"container.name":"falco-target"'
+          # ... and reaches falcosidekick, which tries to hand it on. There is
+          # no sentinel-api here to take it.
+          dc logs --no-color falcosidekick | grep -q 'Webhook'
 
   certificate:
     runs-on: ubuntu-latest

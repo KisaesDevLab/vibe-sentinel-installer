@@ -45,7 +45,10 @@ services:
     environment:
       HOST_ROOT: /host
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro   # read-only — no RW socket anywhere
+      # Under HOST_ROOT, where Falco looks for it. Without it alerts carry no
+      # container name. Read-only: no RW socket anywhere.
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
       - /proc:/host/proc:ro
       - /etc:/host/etc:ro
       - ${SENTINEL_MODULES_DIR}/runtime/falco-rules:/etc/falco/rules.d:ro

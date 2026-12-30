@@ -55,12 +55,12 @@
     },
     "falco": {
       "repo": "falcosecurity/falco",
-      "tag": "0.38.2",
-      "digest": "sha256:cdb6b2e6c8af971d366b2938466d2f247acdb7fd54470b7ea2a8dac21711e4b2",
+      "tag": "0.45.2",
+      "digest": "sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["runtime"],
-      "note": "Modern eBPF probe with CAP_BPF/CAP_PERFMON/CAP_SYS_RESOURCE/CAP_SYS_PTRACE, NOT privileged. Privileged fallback only on kernels without BTF, recorded as a risk item. Plan §2.2 requires this image be digest-pinned."
+      "note": "0.38.2 to 0.43.1 do not start on current 6.8 kernels (the probe is refused); .github/workflows/containers.yml checks the pinned one does. Modern eBPF probe with CAP_BPF/CAP_PERFMON/CAP_SYS_RESOURCE/CAP_SYS_PTRACE, NOT privileged. Privileged fallback only on kernels without BTF, recorded as a risk item. Plan §2.2 requires this image be digest-pinned."
     },
     "falcosidekick": {
       "repo": "falcosecurity/falcosidekick",
