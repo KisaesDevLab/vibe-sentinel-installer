@@ -34,6 +34,11 @@ which rsyslog writes (standard on Ubuntu Server, absent from minimal images; the
 health check warns). Private addresses are exempt through CrowdSec's own
 safelist, so a mistyped password in the office bans nobody.
 
+CrowdSec's link to its own cloud is off (`DISABLE_ONLINE_API` in `compose.yml`;
+operator decision, 2026-12-29). With it on, every attacker's address, the kind of
+attack and the time are reported to CrowdSec, in exchange for a list of known
+attackers. This version offers both or neither. Bans made here do not need it.
+
 ## The Blocks page
 
 | Piece | What it does |

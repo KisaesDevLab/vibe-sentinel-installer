@@ -86,6 +86,9 @@ sql "select 'ban    ', value, scenario, target_service, target_host, expires_at 
 if grep -q 'vibe-block: ' /var/log/kern.log /var/log/syslog 2>/dev/null; then echo "FAIL refused connections also fill the system logs"; exit 1; fi
 echo "ok   refused connections stay out of the system logs"
 
+if dc logs --no-color crowdsec | grep -qi 'signals to push'; then echo "FAIL attackers are reported to CrowdSec's cloud"; exit 1; fi
+echo "ok   nothing is reported to CrowdSec's cloud"
+
 ban="$(sql "select id from block_ban where value='$ATTACKER' limit 1")"
 dc exec -T sentinel-worker node_modules/.bin/tsx -e "import('./apps/worker/src/jobs/blocks.ts').then((m) => m.unban({ banId: '$ban', requestedBy: 'test', reason: 'the test is over' })).then((r) => { console.log(r); process.exit(0); }, (e) => { console.error(e); process.exit(1); })"
 until_ok "after an unban, the address gets in again" 60 gets_in

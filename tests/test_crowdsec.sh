@@ -41,6 +41,10 @@ test_a_server_without_a_sign_in_log_is_told() {
   assert_contains "$(crowdsec_host_setup)" "apt-get install -y rsyslog"
 }
 
+test_nothing_is_reported_to_crowdsecs_cloud() {
+  assert_contains "$(cat "$EDGE/compose.yml")" 'DISABLE_ONLINE_API: "true"'
+}
+
 test_passwords_are_files_not_environment_values() {
   assert_not_contains "$(cat "$EDGE/compose.yml")" 'AGENT_PASSWORD: '
   assert_contains "$(cat "$EDGE/compose.yml")" "CROWDSEC_PASSWORD_FILE: /run/secrets/crowdsec_machine_password"

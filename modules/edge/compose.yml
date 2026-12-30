@@ -39,6 +39,10 @@ services:
       # the installer generated, so neither side needs a manual cscli step.
       BOUNCER_KEY_firewall: ${CROWDSEC_BOUNCER_KEY_FIREWALL}
       AGENT_USERNAME: sentinel
+      # Nothing leaves the premises by default. Otherwise CrowdSec reports each
+      # attacker's address to its own cloud. This version cannot turn that off
+      # alone: the community blocklist goes with it (NOTES.md).
+      DISABLE_ONLINE_API: "true"
       # Vaultwarden + Vibe auth-log parsers are enrolled by the keys/edge
       # setup once those modules run (plan Phase 5/7K).
     ports:
