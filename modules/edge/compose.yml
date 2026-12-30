@@ -16,15 +16,29 @@ volumes:
   crowdsec-config:
   crowdsec-data:
 
+secrets:
+  # Sentinel's own CrowdSec account: reads bans, lifts them.
+  crowdsec_machine_password:
+    file: /etc/vibe-sentinel/secrets/crowdsec_machine_password
+  # Empty until connect-cloudflare-events.sh is run.
+  cloudflare_events_token:
+    file: /etc/vibe-sentinel/secrets/cloudflare_events_token
+
 services:
   crowdsec:
     image: ${IMG_CROWDSEC}
     restart: unless-stopped
+    # The image's own start script registers this account at every start, so it
+    # also comes back when CrowdSec's data is lost. It only takes the password
+    # from the environment; this reads it from the secret first.
+    entrypoint: ["/bin/bash", "-c", "AGENT_PASSWORD=\"$$(cat /run/secrets/crowdsec_machine_password)\" exec /bin/bash /docker_start.sh"]
+    secrets: [crowdsec_machine_password]
     environment:
       COLLECTIONS: "crowdsecurity/linux crowdsecurity/sshd"
       # Registers the nftables bouncer under the name "firewall" with the key
       # the installer generated, so neither side needs a manual cscli step.
       BOUNCER_KEY_firewall: ${CROWDSEC_BOUNCER_KEY_FIREWALL}
+      AGENT_USERNAME: sentinel
       # Vaultwarden + Vibe auth-log parsers are enrolled by the keys/edge
       # setup once those modules run (plan Phase 5/7K).
     ports:
@@ -33,6 +47,7 @@ services:
       - crowdsec-config:/etc/crowdsec
       - crowdsec-data:/var/lib/crowdsec/data
       - /var/log:/var/log/host:ro
+      - ${SENTINEL_MODULES_DIR}/edge/acquis/host.yaml:/etc/crowdsec/acquis.d/host.yaml:ro
     networks: [sentinel]
     healthcheck:
       test: ["CMD", "cscli", "lapi", "status"]
@@ -58,3 +73,36 @@ services:
       CROWDSEC_BOUNCER_KEY_FIREWALL: ${CROWDSEC_BOUNCER_KEY_FIREWALL}
     volumes:
       - ${SENTINEL_MODULES_DIR}/edge/firewall-bouncer.yaml:/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml:ro
+
+  # Reads the connections the bouncer refused from the kernel log and posts them
+  # to sentinel-api. Root with one capability (reading the kernel log), a
+  # read-only file system, and no database or CrowdSec credential.
+  sentinel-block-log:
+    image: ${IMG_SENTINEL_WORKER}
+    restart: unless-stopped
+    command: ["node_modules/.bin/tsx", "apps/worker/src/ops/firewall-log.ts"]
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [SYSLOG]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    devices:
+      - /dev/kmsg:/dev/kmsg:r
+    environment:
+      SENTINEL_INTERNAL_URL: http://sentinel-api:4600
+      INGEST_TOKEN: ${INGEST_TOKEN}
+      SENTINEL_HOST_NAME: ${SENTINEL_HOST_NAME}
+    networks: [sentinel]
+
+  # Added to core's worker while this module is on.
+  sentinel-worker:
+    environment:
+      CROWDSEC_LAPI_URL: http://crowdsec:8080
+      CROWDSEC_METRICS_URL: http://crowdsec:6060/metrics
+      CROWDSEC_MACHINE_ID: sentinel
+      CROWDSEC_PASSWORD_FILE: /run/secrets/crowdsec_machine_password
+      CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:-}
+      CLOUDFLARE_EVENTS_TOKEN_FILE: /run/secrets/cloudflare_events_token
+    secrets: [crowdsec_machine_password, cloudflare_events_token]

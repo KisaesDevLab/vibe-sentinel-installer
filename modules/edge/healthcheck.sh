@@ -12,4 +12,11 @@ if docker ps --format '{{.Names}}' | grep -q cs-firewall-bouncer; then
 else
   echo "FAIL cs-firewall-bouncer"; ok=1
 fi
+if docker ps --filter status=running --format '{{.Names}}' | grep -q sentinel-block-log; then
+  echo "OK   sentinel-block-log (refused connections reach the Blocks page)"
+else
+  echo "FAIL sentinel-block-log"; ok=1
+fi
+# Not a failure of the module: on a server without rsyslog there is no log to read.
+[ -e /var/log/auth.log ] || echo "WARN /var/log/auth.log is missing, so CrowdSec sees no failed sign-ins: sudo apt-get install -y rsyslog"
 exit "$ok"

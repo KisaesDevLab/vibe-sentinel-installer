@@ -47,6 +47,8 @@ export INSTALLER_ROOT
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=../lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=../lib/crowdsec.sh
+. "$INSTALLER_ROOT/lib/crowdsec.sh"
 
 usage() {
   cat <<'HELP'
@@ -171,6 +173,8 @@ cmd_enable() { # id
   module_setup_before_start "$id"
   # The mesh decides how the tunnel reaches Cloudflare (tunnel_protocol).
   [ "$id" != "mesh" ] || services="$services cloudflared"
+  # edge gives the worker its CrowdSec account.
+  [ "$id" != "edge" ] || { crowdsec_host_setup; services="$services sentinel-worker"; }
   log "Starting: $services"
   # shellcheck disable=SC2086
   compose_cmd up -d --no-deps $services
@@ -272,6 +276,10 @@ cmd_disable() { # id reason approver
   # volumes are untouched: re-enabling picks them straight back up.
   stage_modules
   merge_compose
+  if [ "$id" = "edge" ]; then
+    crowdsec_host_remove
+    compose_cmd up -d --no-deps sentinel-worker || log_warn "sentinel-worker could not be restarted, so Sentinel will report CrowdSec as unreachable. Run: sudo docker compose -p vibe-sentinel -f $SENTINEL_COMPOSE up -d --no-deps sentinel-worker"
+  fi
   log_ok "Module '$id' disabled (data preserved). Remaining: $SELECTED_MODULES"
 }
 

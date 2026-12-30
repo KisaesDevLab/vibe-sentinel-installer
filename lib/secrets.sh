@@ -192,6 +192,12 @@ generate_core_secrets() {
   # The nftables bouncer's LAPI key (edge module). CrowdSec registers it at
   # start from BOUNCER_KEY_firewall; without it the bouncer never connects.
   ensure_secret_file crowdsec_bouncer_key_firewall openssl rand -hex 32 >/dev/null
+  # Sentinel's CrowdSec account, and the optional read-only Cloudflare token.
+  # sentinel-worker runs as uid 10001 and Compose keeps a secret file's owner.
+  ensure_secret_file crowdsec_machine_password openssl rand -hex 32 >/dev/null
+  [ -f "$SECRETS_DIR/cloudflare_events_token" ] || ( umask 077; : >"$SECRETS_DIR/cloudflare_events_token" )
+  chmod 600 "$SECRETS_DIR/cloudflare_events_token"
+  chown 10001:10001 "$SECRETS_DIR/crowdsec_machine_password" "$SECRETS_DIR/cloudflare_events_token"
   # Cloudflare token arrives from the wizard; store it as a file-backed secret.
   local cf_token
   cf_token="$(config_get '.cloudflare.api_token')"
@@ -370,6 +376,9 @@ write_env_file() {
     echo ""
     echo "# --- CrowdSec (edge module) ---"
     echo "CROWDSEC_BOUNCER_KEY_FIREWALL=$(secret_value crowdsec_bouncer_key_firewall)"
+    echo "# Shown as the host of a refused connection; the zone is set by connect-cloudflare-events.sh."
+    echo "SENTINEL_HOST_NAME=$(hostname -s 2>/dev/null || echo server)"
+    echo "CLOUDFLARE_ZONE_ID=$(env_keep CLOUDFLARE_ZONE_ID)"
     echo ""
     echo "# --- ntfy (publish-only token for sentinel-worker; empty until install.sh provisions it) ---"
     echo "NTFY_TOKEN=$(cat "$SECRETS_DIR/ntfy_token" 2>/dev/null || true)"

@@ -41,6 +41,8 @@ INSTALLER_ROOT="${INSTALLER_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=../lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=../lib/crowdsec.sh
+. "$INSTALLER_ROOT/lib/crowdsec.sh"
 # shellcheck source=../lib/database.sh
 . "$INSTALLER_ROOT/lib/database.sh"
 # shellcheck source=../lib/wazuh.sh
@@ -417,7 +419,8 @@ up ntfy
 wait_healthy "ntfy" 120 "ntfy failed to start — sudo docker compose -p vibe-sentinel logs ntfy" check_container_healthy ntfy
 
 if module_selected edge; then
-  up crowdsec cs-firewall-bouncer
+  crowdsec_host_setup
+  up crowdsec cs-firewall-bouncer sentinel-block-log
   wait_healthy "CrowdSec LAPI" 180 \
     "CrowdSec LAPI not answering on loopback :8080 — sudo docker compose -p vibe-sentinel logs crowdsec" \
     check_http_ok "http://127.0.0.1:8080/health"

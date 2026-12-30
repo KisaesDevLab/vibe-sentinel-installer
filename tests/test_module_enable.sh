@@ -18,6 +18,7 @@ compose_cmd() { echo "up" >>"$CALLS"; UP="$*"; }
 config_get() { echo "$VW"; }
 mesh_identity_ready() { return "$IDP"; }
 sleep() { :; }
+crowdsec_host_setup() { echo host >>"$CALLS"; }
 bash() { basename "$1" >>"$CALLS"; }
 cmd_health() { echo health >>"$CALLS"; [ "$(grep -c health "$CALLS")" -gt "$UNTIL" ]; }
 
@@ -28,6 +29,12 @@ test_a_public_vault_gets_its_protection_before_it_starts() {
   assert_eq "tunnel-mode-setup.sh up health health" "$(paste -sd' ' "$CALLS")"
   VW=mesh_only IDP=0 UNTIL=0 enable keys
   assert_eq "up health health" "$(paste -sd' ' "$CALLS")"
+}
+
+test_edge_prepares_the_host_and_restarts_the_worker() {
+  VW=tunnel IDP=0 UNTIL=0 enable edge
+  assert_eq "host up cloudflare-worker-bouncer.sh health health" "$(paste -sd' ' "$CALLS")"
+  assert_contains "$UP" sentinel-worker "the worker gets its CrowdSec account"
 }
 
 test_a_slow_start_is_waited_for() {
