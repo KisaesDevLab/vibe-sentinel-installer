@@ -116,7 +116,7 @@ test_missing_permission_for_an_unused_module_is_not_checked() {
 test_netbird_is_published_over_http2() {
   write_config '{"firm":{"domain":"example-cpa.com"}}'
   local b
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   b="$(cf_api_call() { printf '%s' "$3" >"$T_TMP/ingress"; echo '{"success":true}'; }
        cf_configure_tunnel_ingress t1 tunnel >/dev/null; cat "$T_TMP/ingress")"
   assert_eq '["https://netbird-management:443","https://netbird-signal:443"]' \
