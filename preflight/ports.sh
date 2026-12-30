@@ -24,12 +24,16 @@
 # Ports published by containers in OUR compose project. Anything listening on a
 # port that is not in this set belongs to somebody else, including another Vibe
 # appliance's container — which is exactly what needs catching.
+# From `inspect`, not `docker ps`: that joins neighbours into a range
+# ("1514-1515->1514-1515/tcp"), and Wazuh's two ports then looked like someone
+# else's on every run after the first.
 _sentinel_published_ports() {
-  docker ps --filter 'label=com.docker.compose.project=vibe-sentinel' \
-            --format '{{.Ports}}' 2>/dev/null \
-    | tr ',' '\n' \
-    | sed -n 's/.*:\([0-9]\+\)->.*/\1/p' \
-    | sort -u
+  local ids
+  ids="$(docker ps -q --filter 'label=com.docker.compose.project=vibe-sentinel' 2>/dev/null)" || return 0
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086  # one argument per container
+  docker inspect -f '{{range .NetworkSettings.Ports}}{{range .}}{{println .HostPort}}{{end}}{{end}}' $ids 2>/dev/null \
+    | grep . | sort -u || true
 }
 
 # Name the other appliance when it is the thing in the way, so the operator is
@@ -60,6 +64,9 @@ for f in names:
     try:
         m = json.load(open(os.path.join(d, f), encoding='utf-8'))
     except Exception:
+        continue
+    # Sentinel's own units are in the appliance's catalog too.
+    if m.get('runtime') == 'sentinel':
         continue
     for p in (m.get('hostPorts') or []):
         lo = p.get('port')
