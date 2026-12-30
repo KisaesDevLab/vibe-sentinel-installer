@@ -485,7 +485,7 @@ fi
 
 # 10. Mesh (NetBird + Access bypass policies + DNS + OIDC client in Vibe Auth)
 if module_selected mesh; then
-  bash "$SENTINEL_ETC/modules/mesh/setup-cloudflare.sh"
+  TUNNEL_ID="$TUNNEL_ID" bash "$SENTINEL_ETC/modules/mesh/setup-cloudflare.sh"
   # NetBird authenticates directly against the firm's Authentik (Decision 29).
   # With an API token this creates the provider; without one it prints the
   # manual steps. Before the start: management exits while it is missing.

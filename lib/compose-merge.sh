@@ -25,7 +25,24 @@ stage_modules() {
   # secret - secrets live in $SECRETS_DIR and .env, which stay 600 (the one
   # exception, management.json, is set to 600 by render_mesh_config).
   chmod -R u+rwX,go+rX,go-w "$SENTINEL_ETC/modules"
-  ! module_selected mesh || render_mesh_config
+  ! module_selected mesh || { ensure_mesh_certificate; render_mesh_config; }
+}
+
+# The certificate NetBird's management and signal show to cloudflared. Only
+# cloudflared sees it, and does not verify it, so it is self-signed, made once
+# and never has to be renewed in time.
+ensure_mesh_certificate() {
+  local crt="$SECRETS_DIR/netbird_tls_cert" key="$SECRETS_DIR/netbird_tls_key"
+  mkdir -p "$SECRETS_DIR"; chmod 700 "$SECRETS_DIR"
+  if [ ! -s "$crt" ] || [ ! -s "$key" ]; then
+    ( umask 077
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 7300 \
+        -subj /CN=netbird -addext "subjectAltName=DNS:netbird-management,DNS:netbird-signal" \
+        -keyout "$key.tmp" -out "$crt.tmp" 2>/dev/null && mv "$key.tmp" "$key" && mv "$crt.tmp" "$crt"
+    ) || die "Could not make NetBird's internal certificate in $SECRETS_DIR." \
+      "Check the disk is not full (df -h /etc) and that openssl runs (openssl version), then re-run."
+  fi
+  chmod 600 "$crt" "$key"
 }
 
 # NetBird's management.json ships with placeholders. Rendered on every staging:

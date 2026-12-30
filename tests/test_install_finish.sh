@@ -33,7 +33,7 @@ run_finish() {
     grep "^trap .* ERR$" "$INSTALLER_ROOT/install.sh"
     cat <<'STUBS'
 SELECTED_MODULES="core mesh keys pulse print ai"; export SELECTED_MODULES
-DOMAIN=firm.example; VW_MODE=tunnel; export DOMAIN
+DOMAIN=firm.example; VW_MODE=tunnel; TUNNEL_ID=t1; export DOMAIN
 up() { echo "up $*"; }
 wait_healthy() { echo "healthy $1"; }
 STUBS

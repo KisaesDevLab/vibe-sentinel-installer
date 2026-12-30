@@ -4,7 +4,7 @@
 # Two things must be true or the mesh will not work, and both are installer
 # responsibilities (plan §2.2):
 #   1. Zone gRPC proxying enabled AND tunnel ingress for nb./nb-signal. sets
-#      http2Origin: true            → done by lib/cloudflare.sh at install
+#      http2Origin: true and an https origin → done by lib/cloudflare.sh at install
 #      (re-verified here).
 #   2. Cloudflare Access BYPASS policies on the machine-facing endpoints —
 #      peers and clients must reach them BEFORE they are on the mesh, and
@@ -35,8 +35,14 @@ INSTALLER_ROOT="${INSTALLER_ROOT:-/opt/vibe-sentinel-installer}"
 DOMAIN="$(config_get '.firm.domain')"
 cf_discover_zone "$DOMAIN"
 
-# 1. Re-verify gRPC + ingress (idempotent; created at install)
+# 1. Re-verify gRPC + ingress (idempotent; created at install). The ingress is
+#    sent again so that an install made with older settings gets the current ones.
+#    install.sh has just sent it, and passes TUNNEL_ID to say so.
 cf_enable_grpc
+if [ -z "${TUNNEL_ID:-}" ]; then
+  TUNNEL_ID="$(cf_ensure_tunnel "vibe-sentinel-$(printf '%s' "$DOMAIN" | tr '.' '-')")"
+  cf_configure_tunnel_ingress "$TUNNEL_ID" "$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')"
+fi
 
 # 2. Access BYPASS policies for machine-facing endpoints only
 cf_bypass_machine_endpoint "NetBird Management (machine)" "nb.$DOMAIN"

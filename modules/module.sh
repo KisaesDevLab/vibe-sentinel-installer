@@ -169,6 +169,8 @@ cmd_enable() { # id
   fi
 
   module_setup_before_start "$id"
+  # The mesh decides how the tunnel reaches Cloudflare (tunnel_protocol).
+  [ "$id" != "mesh" ] || services="$services cloudflared"
   log "Starting: $services"
   # shellcheck disable=SC2086
   compose_cmd up -d --no-deps $services

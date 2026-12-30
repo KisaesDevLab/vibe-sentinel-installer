@@ -429,6 +429,8 @@ if module_selected runtime; then
     check_container_healthy falco
 fi
 if module_selected mesh; then
+  bash "$SENTINEL_ETC/modules/mesh/setup-cloudflare.sh" || \
+    log_warn "The tunnel's NetBird settings could not be checked, so computers may not reach the mesh. Run: sudo bash $INSTALLER_ROOT/modules/module.sh enable mesh"
   up netbird-management netbird-signal netbird-dashboard
   wait_healthy "NetBird management/signal" 300 \
     "NetBird management or signal failed to start — every agent's path home runs through here; sudo docker compose -p vibe-sentinel logs netbird-management netbird-signal" \
