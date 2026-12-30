@@ -1,0 +1,54 @@
+name: containers
+
+# Starts the containers that a unit test cannot vouch for, from the pinned
+# images and the real module files. Both of these shipped broken once: Falco
+# exited on a README in its rules folder, and the certificate sidecar called a
+# program that is not on its image's PATH.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  falco:
+    # A real kernel is needed. 22.04 runners have the 6.8 series that Ubuntu
+    # Server 24.04 ships.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Falco starts with the module's settings and reports an event
+        run: |
+          uname -r
+          img() { jq -r --arg k "$1" '.images[$k] | .repo + "@" + .digest' versions/manifest.json; }
+          export SENTINEL_MODULES_DIR="$PWD/modules" INGEST_TOKEN=test
+          IMG_FALCO="$(img falco)"; IMG_FALCOSIDEKICK="$(img falcosidekick)"
+          export IMG_FALCO IMG_FALCOSIDEKICK
+          dc() { docker compose -f modules/runtime/compose.yml "$@"; }
+          dc up -d --quiet-pull
+          sleep 25
+          id="$(dc ps -aq falco)"
+          state="$(docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "$id")"
+          echo "falco: $state"
+          docker run -d --name falco-target alpine:3.20 sleep 120 >/dev/null
+          sleep 5
+          docker exec falco-target cat /etc/shadow >/dev/null
+          sleep 5
+          dc logs --no-color falco | grep -vE 'INFO|├|└' | cut -c1-900 | tail -30
+          dc logs --no-color falcosidekick | tail -10
+          [ "$state" = "running restarts=0" ]
+          # The alert names the container (Sentinel's rules need that) ...
+          dc logs --no-color falco | grep 'Read sensitive file' | grep -q '"container.name":"falco-target"'
+          # ... and reaches falcosidekick, which tries to hand it on. There is
+          # no sentinel-api here to take it.
+          dc logs --no-color falcosidekick | grep -q 'Webhook'
+
+  certificate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: The sidecar obtains and publishes a certificate
+        run: bash tests/containers/certs.sh

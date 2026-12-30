@@ -18,7 +18,10 @@ for svc in sentinel-db sentinel-redis sentinel-api sentinel-web \
 done
 if [ -s /var/lib/vibe-sentinel/certs/live/wildcard.crt ]; then
   echo "OK   wildcard certificate present"
-else
+elif [ "$(jq -r '.modules.keys.vaultwarden_mode // "tunnel"' "${SENTINEL_CONFIG:-/etc/vibe-sentinel/config.json}" 2>/dev/null)" = "mesh_only" ] \
+     || grep -qE '^UPTIME_KUMA_SSL_CERT=.+' "$ENVF" 2>/dev/null; then
   echo "FAIL wildcard certificate missing (sentinel-certs)"; ok=1
+else
+  echo "WARN no wildcard certificate yet; nothing in this setup needs it (sentinel-certs keeps trying)"
 fi
 exit "$ok"

@@ -9,6 +9,9 @@ set -eu
 
 DOMAIN="${SENTINEL_DOMAIN:?SENTINEL_DOMAIN required}"
 EMAIL="${ACME_EMAIL:?ACME_EMAIL required}"
+# The image has the program at /lego, which is not on its PATH: a bare `lego` is
+# "not found".
+LEGO=/lego
 LEGO_PATH=/certs/lego
 LIVE=/certs/live
 
@@ -30,7 +33,7 @@ publish() {
 while true; do
   if [ ! -s "$LEGO_PATH/certificates/_.${DOMAIN}.crt" ]; then
     echo "[certs] obtaining wildcard certificate *.${DOMAIN} (ACME DNS-01 via Cloudflare)"
-    lego --accept-tos --email "$EMAIL" --dns cloudflare \
+    "$LEGO" --accept-tos --email "$EMAIL" --dns cloudflare \
          --domains "*.${DOMAIN}" --path "$LEGO_PATH" run || {
       echo "[certs] ACME issuance FAILED — retrying in 5 minutes" >&2
       sleep 300
@@ -38,7 +41,7 @@ while true; do
     }
   else
     echo "[certs] renewal check for *.${DOMAIN}"
-    lego --accept-tos --email "$EMAIL" --dns cloudflare \
+    "$LEGO" --accept-tos --email "$EMAIL" --dns cloudflare \
          --domains "*.${DOMAIN}" --path "$LEGO_PATH" renew --days 30 || \
       echo "[certs] renewal attempt failed — will retry next cycle (SENT-U-003 fires at <14d)" >&2
   fi

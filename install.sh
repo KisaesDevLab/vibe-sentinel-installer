@@ -384,11 +384,8 @@ wait_healthy "Redis (sentinel-redis)" 60 \
   "Redis failed to start — check container logs." \
   check_redis_ready sentinel-redis
 
-# 2. Certs sidecar — ACME DNS-01 wildcard must exist before mesh-only TLS services
-up sentinel-certs
-wait_healthy "Wildcard certificate (*.${DOMAIN} via ACME DNS-01)" 600 \
-  "The lego sidecar could not obtain the wildcard certificate. Check the Cloudflare token's Zone DNS:Edit scope and outbound 443 to Let's Encrypt; logs: sudo docker compose -p vibe-sentinel logs sentinel-certs" \
-  check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
+# 2. Certs sidecar — ACME DNS-01 wildcard, before the mesh-only TLS services that use it
+start_certificate_sidecar 600
 
 # 3. Database role + migrations + seed, then Sentinel API / web / worker.
 # Nothing migrates on API boot: the schema is applied here, as the database
