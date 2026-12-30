@@ -235,6 +235,8 @@ cf_protect_dashboards() { # domain
   cf_protect_dashboard "Sentinel Dashboard" "sentinel.$1" "$1"
   cf_protect_dashboard "Wazuh Dashboard"    "wazuh.$1"    "$1"
   cf_protect_dashboard "NetBird Admin"      "nb-admin.$1" "$1"
+  # Uptime Kuma: whoever opens it first creates its administrator.
+  cf_protect_dashboard "Status page"        "status.$1"   "$1"
   local qi
   qi="$(config_get '.firm.qi_email')"
   log "Cloudflare lets these through to the dashboards: @$1 addresses${qi:+ and $qi}. Add other people to the policy firm-staff-allow in Cloudflare Zero Trust; they are kept."
