@@ -337,10 +337,7 @@ fi
 cf_provision_hostnames "$TUNNEL_ID" "$(config_get '.network.mesh_bind_ip' '127.0.0.1')" "$VW_MODE"
 
 # Dashboards behind Access; machine-facing endpoints bypassed (§2.2).
-EMAIL_DOMAIN="${DOMAIN}"
-cf_protect_dashboard "Sentinel Dashboard"  "sentinel.$DOMAIN" "$EMAIL_DOMAIN"
-cf_protect_dashboard "Wazuh Dashboard"     "wazuh.$DOMAIN"    "$EMAIL_DOMAIN"
-cf_protect_dashboard "NetBird Admin"       "nb-admin.$DOMAIN" "$EMAIL_DOMAIN"
+cf_protect_dashboards "$DOMAIN"
 
 # ---------------------------------------------------------------------------
 # Render: .env (600), staged modules, merged compose
