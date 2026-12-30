@@ -33,4 +33,9 @@ test_mesh_config_is_rendered_on_every_staging() {
   assert_contains "$(cat "$f")" "https://auth.firm.example/auth/application/o/netbird/"
 }
 
+# Falco reads every file in rules.d as rules and exits on one that is not YAML.
+test_falco_rules_folder_holds_only_rules() {
+  assert_eq "" "$(find "$INSTALLER_ROOT/modules/runtime/falco-rules" -type f ! -name '*.yaml')"
+}
+
 run_tests

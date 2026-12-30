@@ -380,10 +380,7 @@ wait_healthy "Redis (sentinel-redis)" 60 \
   "Redis did not come back — check container logs." \
   check_redis_ready sentinel-redis
 
-up sentinel-certs
-wait_healthy "Wildcard certificate" 300 \
-  "The certs sidecar did not publish a wildcard certificate; logs: sudo docker compose -p vibe-sentinel logs sentinel-certs" \
-  check_file_exists "/var/lib/vibe-sentinel/certs/live/wildcard.crt"
+start_certificate_sidecar 300
 
 # Schema: nothing migrates on API boot. Role, migrations (as the owner, in a
 # one-off container) and the idempotent seed run here, before the API starts.

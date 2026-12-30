@@ -29,6 +29,44 @@ Inspect logs with: sudo docker compose -f ${SENTINEL_COMPOSE} --env-file ${SENTI
   done
 }
 
+# --- Wildcard certificate -----------------------------------------------------
+
+# Who serves TLS with it: Vaultwarden in mesh_only mode, and Uptime Kuma when
+# it was pointed at the file by hand. Everything Cloudflare publishes uses
+# Cloudflare's certificate, and print and ntfy speak plain HTTP on the mesh.
+certificate_needed() {
+  if module_selected keys && [ "$(config_get '.modules.keys.vaultwarden_mode' 'tunnel')" = "mesh_only" ]; then return 0; fi
+  module_selected pulse && grep -qE '^UPTIME_KUMA_SSL_CERT=.+' "$SENTINEL_ENV_FILE" 2>/dev/null
+}
+
+# Starts the sidecar and waits for its certificate. Not getting one stops the
+# install only when something would serve with it; otherwise it is a warning,
+# and the sidecar keeps trying every 5 minutes.
+start_certificate_sidecar() { # timeout-seconds-when-needed
+  local timeout="$1" crt="${SENTINEL_DATA_DIR:-/var/lib/vibe-sentinel}/certs/live/wildcard.crt" domain needed=0 start
+  domain="$(config_get '.firm.domain')"
+  # Recreated every time: compose sees no change when only the mounted script
+  # did, so a running sidecar would keep the old one. It also tries again at
+  # once instead of finishing its pause.
+  compose_cmd up -d --no-deps --force-recreate sentinel-certs
+  if certificate_needed; then needed=1; else timeout=180; fi
+  log "Health gate: Wildcard certificate (*.${domain} via ACME DNS-01) (timeout ${timeout}s)"
+  start="$(date +%s)"
+  until check_file_exists "$crt"; do
+    if [ $(( $(date +%s) - start )) -ge "$timeout" ]; then
+      log_warn "No wildcard certificate for *.${domain} yet. The certificate service's last lines:"
+      compose_cmd logs --no-color --no-log-prefix --tail 15 sentinel-certs 2>&1 || true
+      [ "$needed" -eq 0 ] || die "Halting: the password vault or status page serves its own TLS with this certificate." \
+        "Usual causes: the Cloudflare token lost Zone > DNS > Edit, or this server cannot reach Let's Encrypt on 443. Fix what the lines above say, then run the setup again; it resumes from here.
+Logs: sudo docker compose -p vibe-sentinel logs sentinel-certs"
+      log_warn "Nothing in this setup needs it, so the setup carries on. It is tried again every 5 minutes; look later with: sudo docker compose -p vibe-sentinel logs --tail 20 sentinel-certs"
+      return 0
+    fi
+    sleep 5
+  done
+  log_ok "Step healthy: Wildcard certificate (*.${domain})"
+}
+
 # --- Reusable check functions -------------------------------------------------
 
 compose_cmd() {
