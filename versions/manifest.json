@@ -236,8 +236,8 @@
     },
     "sentinel-api": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-api",
-      "tag": "0.2.3",
-      "digest": "sha256:2f1f34972cd9b9b2d0e6ed42e6ebf4b179f19393f7ed89332962a9598b59239f",
+      "tag": "0.3.0",
+      "digest": "sha256:4401d2a6a704b0882df45dec733fbc0d2333cff23198ec6f965e3ac3bda529f9",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -246,8 +246,8 @@
     },
     "sentinel-web": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-web",
-      "tag": "0.2.3",
-      "digest": "sha256:43ab12e9680b1f4d69746a15d536da41e42e3ddd303c4fe68db178becbbc7069",
+      "tag": "0.3.0",
+      "digest": "sha256:edbe6315768f11a984e45de01380dc51a2e9342ba07e413efa28b7f32d88b8a7",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
@@ -256,8 +256,8 @@
     },
     "sentinel-worker": {
       "repo": "ghcr.io/kisaesdevlab/vibe-sentinel-worker",
-      "tag": "0.2.3",
-      "digest": "sha256:6a1b52a15bd3aa49402be80b51a09fd1053e10bf3a8c338ed889a9ffa90c9814",
+      "tag": "0.3.0",
+      "digest": "sha256:1e61412908c48317ec3b8640b667148da45db4b068c1832551b4255a19432742",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],
