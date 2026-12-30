@@ -197,9 +197,16 @@ cf_ensure_access_app() { # name domain-pattern session-duration -> echoes app id
 cf_ensure_access_policy() { # app-id name decision(allow|bypass) include-json
   local app_id="$1" name="$2" decision="$3" include="$4" resp body existing pid
   existing="$(cf_api_call GET "/accounts/$CF_ACCOUNT_ID/access/apps/$app_id/policies")"
+  printf '%s' "$existing" | cf_ok || die "Could not read the Access policies already there. Nothing was changed." \
+    "Run the setup again. Response: $(printf '%s' "$existing" | jq -c '.errors' 2>/dev/null)"
   pid="$(printf '%s' "$existing" | jq -r --arg n "$name" '.result[]? | select(.name == $n) | .id' | head -n1)"
-  body="$(jq -n --arg n "$name" --arg d "$decision" --argjson inc "$include" \
-    '{name:$n, decision:$d, include:$inc, precedence:1}')"
+  # An update replaces the whole policy. People and conditions the firm added
+  # to it in Cloudflare (more staff, a second factor) are carried over.
+  body="$(printf '%s' "$existing" | jq --arg n "$name" --arg d "$decision" --argjson inc "$include" \
+    '([.result[]? | select(.name == $n)][0] // {}) as $old
+     | {name:$n, decision:$d, include:($inc + (($old.include // []) - $inc)), precedence:1}
+     + (if ($old.require // []) == [] then {} else {require:$old.require} end)
+     + (if ($old.exclude // []) == [] then {} else {exclude:$old.exclude} end)')"
   if [ -n "$pid" ]; then
     resp="$(cf_api_call PUT "/accounts/$CF_ACCOUNT_ID/access/apps/$app_id/policies/$pid" "$body")"
   else
@@ -211,12 +218,26 @@ cf_ensure_access_policy() { # app-id name decision(allow|bypass) include-json
 }
 
 # Human-facing apps: Access ALLOW policy restricted to firm emails (MFA is
-# enforced in the Cloudflare Access identity provider configuration).
+# enforced in the Cloudflare Access identity provider configuration). The
+# server's domain is often not the firm's mail domain, so the QI is let in by
+# address: otherwise nobody could reach the dashboard. Only the address, not
+# its whole domain, which may be a public mail service.
 cf_protect_dashboard() { # name hostname email-domain
   local app_id
   app_id="$(cf_ensure_access_app "$1" "$2")"
   cf_ensure_access_policy "$app_id" "firm-staff-allow" "allow" \
-    "$(jq -n --arg d "$3" '[{email_domain:{domain:$d}}]')"
+    "$(jq -n --arg d "$3" --arg e "$(config_get '.firm.qi_email')" \
+      '[{email_domain:{domain:$d}}] + (if $e == "" then [] else [{email:{email:$e}}] end)')"
+}
+
+# Everything staff open in a browser (§2.2). Safe to run by itself.
+cf_protect_dashboards() { # domain
+  cf_protect_dashboard "Sentinel Dashboard" "sentinel.$1" "$1"
+  cf_protect_dashboard "Wazuh Dashboard"    "wazuh.$1"    "$1"
+  cf_protect_dashboard "NetBird Admin"      "nb-admin.$1" "$1"
+  local qi
+  qi="$(config_get '.firm.qi_email')"
+  log "Cloudflare lets these through to the dashboards: @$1 addresses${qi:+ and $qi}. Add other people to the policy firm-staff-allow in Cloudflare Zero Trust; they are kept."
 }
 
 # Machine-facing endpoints get BYPASS (everyone) per §2.2 — peers and clients
