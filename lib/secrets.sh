@@ -267,6 +267,20 @@ host_adm_gid() {
   printf '%s' "${g:-4}"
 }
 
+# How cloudflared talks to Cloudflare. NetBird's gRPC needs http2: over quic the
+# end of each gRPC reply (its trailers) is lost and no computer can join. http2
+# needs outbound TCP 7844; without it cloudflared would have no way out and every
+# page would go down, so then the choice stays with cloudflared.
+tunnel_protocol() {
+  local r
+  module_selected mesh || { printf auto; return 0; }
+  for r in region1 region2; do
+    if timeout 5 bash -c ": </dev/tcp/$r.v2.argotunnel.com/7844" 2>/dev/null; then printf http2; return 0; fi
+  done
+  log_warn "Outbound TCP port 7844 to Cloudflare did not answer, so computers cannot join the mesh (NetBird). The rest of Sentinel is not affected. Allow outbound TCP 7844 in the firewall, then: sudo bash $INSTALLER_ROOT/modules/module.sh enable mesh"
+  printf auto
+}
+
 write_env_file() {
   mkdir -p "$SENTINEL_ETC"
   local domain mesh_bind smtp_host smtp_port smtp_user smtp_from vw_mode vw_domain vibe_auth_url old_umask
@@ -361,6 +375,7 @@ write_env_file() {
     echo "NTFY_TOKEN=$(cat "$SECRETS_DIR/ntfy_token" 2>/dev/null || true)"
     echo ""
     echo "# --- Cloudflare Tunnel connector (empty until install.sh provisions the tunnel) ---"
+    echo "TUNNEL_TRANSPORT_PROTOCOL=$(tunnel_protocol)"
     echo "TUNNEL_TOKEN=$(cat "$SECRETS_DIR/tunnel_token" 2>/dev/null || true)"
     echo ""
     echo "# --- Vaultwarden (keys module) ---"

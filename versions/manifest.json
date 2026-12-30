@@ -218,8 +218,8 @@
     },
     "cloudflared": {
       "repo": "cloudflare/cloudflared",
-      "tag": "2024.10.1",
-      "digest": "sha256:52b9529db08f7ef827a2bce04b91945b475c651e46f583c30b70dd6773262ae3",
+      "tag": "2026.12.2",
+      "digest": "sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4",
       "harness_gated": false,
       "harness_passed": true,
       "used_by": ["core"],

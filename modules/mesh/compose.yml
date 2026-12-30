@@ -18,6 +18,12 @@ networks:
   sentinel:
     name: vibe-sentinel
 
+secrets:
+  netbird_tls_cert:
+    file: /etc/vibe-sentinel/secrets/netbird_tls_cert
+  netbird_tls_key:
+    file: /etc/vibe-sentinel/secrets/netbird_tls_key
+
 volumes:
   netbird-mgmt-data:
   netbird-signal-data:
@@ -26,8 +32,11 @@ services:
   netbird-management:
     image: ${IMG_NETBIRD_MANAGEMENT}
     restart: unless-stopped
+    # TLS because cloudflared speaks HTTP/2, which gRPC needs, only over TLS.
     command:
-      - --port=80
+      - --port=443
+      - --cert-file=/run/secrets/netbird_tls_cert
+      - --cert-key=/run/secrets/netbird_tls_key
       - --log-file=console
       - --disable-anonymous-metrics=true
       - --single-account-mode-domain=${SENTINEL_DOMAIN}
@@ -35,11 +44,12 @@ services:
     volumes:
       - netbird-mgmt-data:/var/lib/netbird
       - ${SENTINEL_MODULES_DIR}/mesh/management.json:/etc/netbird/management.json:ro
+    secrets: [netbird_tls_cert, netbird_tls_key]
     networks: [sentinel]
     healthcheck:
-      # Is port 80 (0050) listening (0A)? The image has no wget, curl or nc, so
+      # Is port 443 (01BB) listening (0A)? The image has no wget, curl or nc, so
       # the wget probe that was here could only ever report unhealthy.
-      test: ["CMD-SHELL", "grep -q ':0050 [0-9A-F]*:0000 0A ' /proc/net/tcp /proc/net/tcp6"]
+      test: ["CMD-SHELL", "grep -q ':01BB [0-9A-F]*:0000 0A ' /proc/net/tcp /proc/net/tcp6"]
       interval: 30s
       timeout: 10s
       retries: 6
@@ -49,10 +59,13 @@ services:
     image: ${IMG_NETBIRD_SIGNAL}
     restart: unless-stopped
     command:
-      - --port=80
+      - --port=443
+      - --cert-file=/run/secrets/netbird_tls_cert
+      - --cert-key=/run/secrets/netbird_tls_key
       - --log-file=console
     volumes:
       - netbird-signal-data:/var/lib/netbird
+    secrets: [netbird_tls_cert, netbird_tls_key]
     networks: [sentinel]
 
   netbird-dashboard:

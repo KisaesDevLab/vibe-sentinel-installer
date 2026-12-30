@@ -130,6 +130,9 @@ cf_ensure_tunnel() { # name -> echoes tunnel id; stores credentials secret
 
 # Push the remote-managed tunnel ingress. NetBird management/signal are gRPC:
 # their ingress entries set originRequest.http2Origin=true (plan §2.2 item 1).
+# cloudflared speaks HTTP/2 to an origin only over TLS, so both serve TLS with a
+# certificate of their own (ensure_mesh_certificate). It is not verified: the
+# hop is on this host's private Docker network.
 cf_configure_tunnel_ingress() { # tunnel-id vaultwarden-mode
   local tunnel_id="$1" vw_mode="$2" domain body resp
   domain="$(config_get '.firm.domain')"
@@ -138,8 +141,8 @@ cf_configure_tunnel_ingress() { # tunnel-id vaultwarden-mode
       [
         {hostname:("sentinel." + $d),  service:"http://sentinel-web:8080"},
         {hostname:("wazuh." + $d),     service:"https://wazuh-dashboard:5601", originRequest:{noTLSVerify:true}},
-        {hostname:("nb." + $d),        service:"http://netbird-management:80",  originRequest:{http2Origin:true}},
-        {hostname:("nb-signal." + $d), service:"http://netbird-signal:80",      originRequest:{http2Origin:true}},
+        {hostname:("nb." + $d),        service:"https://netbird-management:443", originRequest:{http2Origin:true, noTLSVerify:true}},
+        {hostname:("nb-signal." + $d), service:"https://netbird-signal:443",     originRequest:{http2Origin:true, noTLSVerify:true}},
         {hostname:("nb-admin." + $d),  service:"http://netbird-dashboard:80"},
         {hostname:("status." + $d),    service:"http://uptime-kuma:3001"}
       ]

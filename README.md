@@ -326,7 +326,7 @@ Appliance.
 |---|---|---|
 | `sentinel.` | Tunnel | yes |
 | `wazuh.` | Tunnel | yes |
-| `nb.` / `nb-signal.` | Tunnel (gRPC, `http2Origin`) | **bypassed** — machine-facing |
+| `nb.` / `nb-signal.` | Tunnel (gRPC: `http2Origin` over TLS, tunnel protocol `http2`) | **bypassed** — machine-facing |
 | `nb-admin.` | Tunnel | yes |
 | `vault.` | Tunnel or mesh, per mode | `/admin*` only |
 | `status.` | Tunnel | yes; `/status/*` can be opened to clients |

@@ -14,7 +14,7 @@ manifest_field() { :; }; module_selected() { return 0; }; selected_modules() { e
 write_docker_secrets() { :; }; write_env_file() { :; }; stage_modules() { :; }
 validate_env_schema() { :; }; merge_compose() { :; }
 module_services() { echo "$1-svc"; }
-compose_cmd() { echo "up" >>"$CALLS"; }
+compose_cmd() { echo "up" >>"$CALLS"; UP="$*"; }
 config_get() { echo "$VW"; }
 mesh_identity_ready() { return "$IDP"; }
 sleep() { :; }
@@ -45,6 +45,9 @@ test_mesh_is_set_up_first_and_not_waited_for_without_its_sign_in_entry() {
   VW=tunnel IDP=1 UNTIL=9999 enable mesh || rc=$?
   assert_eq 1 "$rc"
   assert_eq "setup-cloudflare.sh setup-identity.sh up health health" "$(paste -sd' ' "$CALLS")"
+  assert_contains "$UP" cloudflared "the tunnel gets the mesh's protocol"
+  VW=tunnel IDP=0 UNTIL=0 enable keys
+  assert_not_contains "$UP" cloudflared
 }
 
 run_tests

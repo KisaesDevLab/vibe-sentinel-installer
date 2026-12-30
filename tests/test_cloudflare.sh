@@ -112,6 +112,17 @@ test_missing_permission_for_an_unused_module_is_not_checked() {
   assert_ok cf_check_scopes nowaf example-cpa.com "core keys" mesh_only
 }
 
+# cloudflared speaks HTTP/2 only to an https origin; NetBird is gRPC.
+test_netbird_is_published_over_http2() {
+  write_config '{"firm":{"domain":"example-cpa.com"}}'
+  local b
+  # shellcheck disable=SC2317,SC2329
+  b="$(cf_api_call() { printf '%s' "$3" >"$T_TMP/ingress"; echo '{"success":true}'; }
+       cf_configure_tunnel_ingress t1 tunnel >/dev/null; cat "$T_TMP/ingress")"
+  assert_eq '["https://netbird-management:443","https://netbird-signal:443"]' \
+    "$(printf '%s' "$b" | jq -c '[.config.ingress[] | select(.originRequest.http2Origin and .originRequest.noTLSVerify) | .service]')"
+}
+
 test_read_only_mode_changes_nothing() {
   : >"$T_TMP/calls"
   CF_PROBE_READ_ONLY=1 cf_check_scopes good example-cpa.com core tunnel >/dev/null 2>&1
@@ -154,7 +165,7 @@ dns_setup() { # records-json
   printf '{"firm":{"domain":"example-cpa.com"}}' >"$SENTINEL_CONFIG"
   # shellcheck disable=SC2034  # read by lib/cloudflare.sh
   CF_ZONE_ID=z1
-  # shellcheck disable=SC2329  # called by the code under test
+  # shellcheck disable=SC2317,SC2329  # called by the code under test
   cf_api_call() { dns_api "$@"; }
   _cfp_call() { dns_api "$@"; }
 }
