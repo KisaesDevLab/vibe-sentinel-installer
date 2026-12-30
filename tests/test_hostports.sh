@@ -67,4 +67,44 @@ test_mesh_only_mode_fails_with_caddy_on_443() {
   assert_contains "$out" "Vibe Appliance"
 }
 
+# --- A second run, with Wazuh already up: 1514 and 1515 are Sentinel's own ---
+# `ps` shows the ports the way Docker does, joined into a range.
+second_run() { # container-ids-of-ours
+  mkdir -p "$T_TMP/bin"
+  cat >"$T_TMP/bin/docker" <<FAKE
+#!/usr/bin/env bash
+case "\$1 \$*" in
+  ps*Ports*) echo '127.0.0.1:1514-1515->1514-1515/tcp' ;;
+  ps*) printf '%s' '$1' ;;
+  inspect*) printf '\n1514\n1515\n\n' ;;
+esac
+FAKE
+  chmod +x "$T_TMP/bin/docker"
+  printf '{"slug":"sentinel-core","runtime":"sentinel","hostPorts":[{"port":1514,"label":"Wazuh agent events"}]}' \
+    >"$VIBE_APPLIANCE_DIR/console/manifests/sentinel-core.json"
+  write_config '{"modules":{}}'
+  (
+    unset -f docker
+    ss() {
+      echo 'State Recv-Q Send-Q Local Peer Process'
+      case "$*" in *":1514"|*":1515") echo 'LISTEN 0 4096 127.0.0.1:1514 0.0.0.0:* users:(("docker-proxy",pid=1,fd=3))' ;; esac
+    }
+    PATH="$T_TMP/bin:$PATH" SELECTED_MODULES=core preflight_ports 2>&1
+  )
+}
+
+test_our_own_port_range_is_not_a_conflict() {
+  local out rc=0
+  out="$(second_run abc)" || rc=$?
+  assert_eq 0 "$rc" "$out"
+}
+
+test_someone_elses_1514_is_named_by_process_not_as_sentinel() {
+  local out rc=0
+  out="$(second_run '')" || rc=$?
+  assert_eq 1 "$rc"
+  assert_contains "$out" "already in use by 'docker-proxy'"
+  assert_not_contains "$out" "sentinel-core"
+}
+
 run_tests
