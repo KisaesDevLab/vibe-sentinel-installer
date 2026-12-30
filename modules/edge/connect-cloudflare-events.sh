@@ -88,7 +88,7 @@ RESP="$(jq -nc --arg q "$QUERY" --arg z "$CF_ZONE_ID" --arg s "$(date -u -d '1 h
 if ! printf '%s' "$RESP" | jq -e '(.errors // []) == [] and (.data.viewer.zones | length) == 1' >/dev/null 2>&1; then
   WHY="$(printf '%s' "$RESP" | jq -r '[.errors[]?.message] | join("; ")' 2>/dev/null | head -c 300 || true)"
   die "Cloudflare did not accept that token for $DOMAIN: ${WHY:-no usable answer}. Nothing was changed." \
-    "Check the token has Zone > Analytics > Read and that $DOMAIN is the chosen zone, then: $SELF"
+    "Check the token has Zone > Analytics > Read and that $DOMAIN is the chosen zone. If Cloudflare still refuses it, make one with Account > Account Analytics > Read instead. Then: $SELF"
 fi
 
 apply "$CF_ZONE_ID" "$TOKEN"

@@ -41,7 +41,7 @@ safelist, so a mistyped password in the office bans nobody.
 | `sentinel` account in CrowdSec | Sentinel reads and lifts bans with it. The password is `secrets/crowdsec_machine_password`, registered at each start of `crowdsec` |
 | `deny_log` in `firewall-bouncer.yaml` | Each refused connection becomes a kernel log line starting `vibe-block: ` |
 | `sentinel-block-log` | Reads those lines from `/dev/kmsg` and posts them to `sentinel-api` |
-| `rsyslog.conf` | Keeps the lines out of kern.log and syslog, so an attack cannot fill the disk |
+| `rsyslog.conf` | Keeps the lines out of kern.log and syslog, which have no size limit within a day. The system journal keeps them and limits its own size |
 | `connect-cloudflare-events.sh` | Optional. Adds the requests Cloudflare refused, with a read-only token of its own |
 
 Test a ban by hand (never with an address you need):
