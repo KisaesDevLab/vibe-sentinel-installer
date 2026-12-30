@@ -60,6 +60,10 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 . "$INSTALLER_ROOT/lib/ntfy.sh"
 # shellcheck source=lib/cloudflare.sh
 . "$INSTALLER_ROOT/lib/cloudflare.sh"
+
+# `die` explains itself. Anything else that ends the run under `set -e` must
+# not do it silently.
+trap 'log_err "The setup stopped unexpectedly at install.sh line $LINENO. What is already running stays as it is; the setup can be run again and carries on. Please report this line number."' ERR
 # shellcheck source=wizard/wizard.sh
 . "$INSTALLER_ROOT/wizard/wizard.sh"
 
@@ -499,7 +503,9 @@ if module_selected mesh; then
     log_warn "The mesh is NOT running yet: NetBird cannot start until its sign-in entry exists in Vibe Auth's Authentik. The rest of Sentinel continues without it. Do the steps printed above, then: sudo bash $INSTALLER_ROOT/modules/module.sh enable mesh"
   fi
   # Rebind mesh-only listeners to the real mesh IP now that the mesh exists.
-  MESH_IP="$(ip -4 addr show wt0 2>/dev/null | awk '/inet /{sub(/\/.*/,"",$2); print $2; exit}')"
+  # `ip` fails while there is no wt0, which is every first install: without the
+  # `|| true` that ended the setup here, without a word.
+  MESH_IP="$(ip -4 addr show wt0 2>/dev/null | awk '/inet /{sub(/\/.*/,"",$2); print $2; exit}' || true)"
   if [ -n "${MESH_IP:-}" ]; then
     tmp="$(mktemp)"; jq --arg ip "$MESH_IP" '.network.mesh_bind_ip = $ip' "$SENTINEL_CONFIG" >"$tmp" && mv "$tmp" "$SENTINEL_CONFIG"; chmod 600 "$SENTINEL_CONFIG"
     sed -i "s/^MESH_BIND_IP=.*/MESH_BIND_IP=$MESH_IP/" "$SENTINEL_ENV_FILE"
