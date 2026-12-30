@@ -92,8 +92,9 @@ User = that account, Intent = API. With it, the worker's identity-reconciliation
 check can read the directory and the mesh step creates NetBird's OIDC provider
 for you. Without it the check reports "not configured" and the provider is a
 documented by-hand step. Registering Sentinel itself with the broker is done
-from the Appliance console (Single sign-on panel) or by hand per the control
-plane's `docs/sso.md`; until then only the break-glass accounts can sign in.
+from the Appliance console (Single sign-on panel) when Vibe Auth runs on this
+server, and with `sudo bash modules/core/connect-vibe-auth.sh` when it runs on
+another one; until then only the break-glass accounts can sign in.
 
 ### 4. An SMTP relay
 
@@ -328,7 +329,7 @@ Appliance.
 | `nb.` / `nb-signal.` | Tunnel (gRPC, `http2Origin`) | **bypassed** — machine-facing |
 | `nb-admin.` | Tunnel | yes |
 | `vault.` | Tunnel or mesh, per mode | `/admin*` only |
-| `status.` | Tunnel | status path bypassed if enabled |
+| `status.` | Tunnel | yes; `/status/*` can be opened to clients |
 | `sentinel-print.` | **Mesh only** | n/a |
 | `ntfy.` | **Mesh only** | n/a |
 

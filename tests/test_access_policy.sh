@@ -55,4 +55,11 @@ test_an_unreadable_policy_is_not_overwritten() {
   assert_ok test ! -e "$T_TMP/body"
 }
 
+test_every_page_staff_open_is_protected() {
+  write_config '{"firm":{"domain":"server.example"}}'
+  local names
+  names="$(cf_protect_dashboard() { echo "$2"; }; cf_protect_dashboards server.example | grep '\.server\.example$' | sort | tr '\n' ' ')"
+  assert_eq 'nb-admin.server.example sentinel.server.example status.server.example wazuh.server.example ' "$names"
+}
+
 run_tests
