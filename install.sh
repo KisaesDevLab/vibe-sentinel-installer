@@ -60,6 +60,8 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 . "$INSTALLER_ROOT/lib/wazuh.sh"
 # shellcheck source=lib/ntfy.sh
 . "$INSTALLER_ROOT/lib/ntfy.sh"
+# shellcheck source=lib/mesh.sh
+. "$INSTALLER_ROOT/lib/mesh.sh"
 # shellcheck source=lib/cloudflare.sh
 . "$INSTALLER_ROOT/lib/cloudflare.sh"
 
@@ -502,19 +504,11 @@ if module_selected mesh; then
   else
     log_warn "The mesh is NOT running yet: NetBird cannot start until its sign-in entry exists in Vibe Auth's Authentik. The rest of Sentinel continues without it. Do the steps printed above, then: sudo bash $INSTALLER_ROOT/modules/module.sh enable mesh"
   fi
-  # Rebind mesh-only listeners to the real mesh IP now that the mesh exists.
-  # `ip` fails while there is no wt0, which is every first install: without the
-  # `|| true` that ended the setup here, without a word.
-  MESH_IP="$(ip -4 addr show wt0 2>/dev/null | awk '/inet /{sub(/\/.*/,"",$2); print $2; exit}' || true)"
-  if [ -n "${MESH_IP:-}" ]; then
-    tmp="$(mktemp)"; jq --arg ip "$MESH_IP" '.network.mesh_bind_ip = $ip' "$SENTINEL_CONFIG" >"$tmp" && mv "$tmp" "$SENTINEL_CONFIG"; chmod 600 "$SENTINEL_CONFIG"
-    sed -i "s/^MESH_BIND_IP=.*/MESH_BIND_IP=$MESH_IP/" "$SENTINEL_ENV_FILE"
-    merge_compose
-    compose_cmd up -d
-    cf_provision_hostnames "$TUNNEL_ID" "$MESH_IP" "$VW_MODE"
-    log_ok "Mesh-bound services rebound to mesh IP $MESH_IP"
+  # Rebind mesh-only listeners to the real mesh IP, once this server is a peer.
+  if [ -n "$(mesh_ip)" ]; then
+    mesh_rebind "$TUNNEL_ID" "$VW_MODE"
   else
-    log_warn "No NetBird interface (wt0) on this host yet — mesh-bound services stay on 127.0.0.1 until the Sentinel host peer enrolls. Re-run the installer after enrolling to rebind."
+    log_warn "No NetBird interface (wt0) on this host yet — mesh-bound services stay on 127.0.0.1. To connect other servers and computers: sudo bash $INSTALLER_ROOT/modules/mesh/pair-appliance.sh - it joins this server first."
   fi
 fi
 
@@ -568,6 +562,7 @@ fi
 # Every step above passed. The Vibe Appliance console reads this: without it, a
 # setup that failed part-way may be run again from there.
 date -u +%Y-%m-%dT%H:%M:%SZ >"$SENTINEL_ETC/.install-complete"
+tell_appliance
 
 hr 2>/dev/null || true
 log_ok "Vibe Sentinel is up. Dashboard: https://sentinel.$DOMAIN (behind Cloudflare Access)"

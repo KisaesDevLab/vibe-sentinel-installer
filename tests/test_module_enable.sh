@@ -14,7 +14,7 @@ manifest_field() { :; }; module_selected() { return 0; }; selected_modules() { e
 write_docker_secrets() { :; }; write_env_file() { :; }; stage_modules() { :; }
 validate_env_schema() { :; }; merge_compose() { :; }
 module_services() { echo "$1-svc"; }
-compose_cmd() { echo "up" >>"$CALLS"; UP="$*"; }
+compose_cmd() { if [ "$1" = restart ]; then echo "restart-$2" >>"$CALLS"; else echo "up" >>"$CALLS"; UP="$*"; fi; }
 config_get() { echo "$VW"; }
 mesh_identity_ready() { return "$IDP"; }
 sleep() { :; }
@@ -55,6 +55,32 @@ test_mesh_is_set_up_first_and_not_waited_for_without_its_sign_in_entry() {
   assert_contains "$UP" cloudflared "the tunnel gets the mesh's protocol"
   VW=tunnel IDP=0 UNTIL=0 enable keys
   assert_not_contains "$UP" cloudflared
+}
+
+# Falco reads its rules when it starts: re-staged rules alone would sit unused.
+test_changed_falco_rules_are_put_to_use() {
+  VW=tunnel IDP=0 UNTIL=0 enable runtime
+  assert_eq "up restart-falco health health" "$(paste -sd' ' "$CALLS")"
+}
+
+# The real script: the console is told after a switch, also one that fails, and
+# with the exit code left as it was. Not after a mere look.
+test_the_appliance_console_is_told() {
+  local rc=0 run="$T_TMP/module.sh"
+  mkdir -p "$T_TMP/appl/lib"
+  echo 'echo "$VIBE_SENTINEL_ACTION" >>"$TOLD"; exit "${TELL_RC:-0}"' >"$T_TMP/appl/lib/sentinel-module.sh"
+  { echo 'set -euo pipefail; . "$INSTALLER_ROOT/lib/common.sh"'
+    echo 'usage() { :; }; cmd_enable() { return "$RC"; }; cmd_disable() { :; }; cmd_status() { :; }; cmd_health() { :; }'
+    sed -n '/^# --- dispatch/,$p' "$INSTALLER_ROOT/modules/module.sh"; } >"$run"
+  export TOLD="$T_TMP/told" INSTALLER_ROOT VIBE_APPLIANCE_DIR="$T_TMP/appl"; : >"$TOLD"
+  RC=0 command bash "$run" status; RC=0 command bash "$run" health keys
+  assert_eq "" "$(cat "$TOLD")"
+  RC=0 command bash "$run" enable keys; RC=0 command bash "$run" disable edge
+  RC=3 command bash "$run" enable keys || rc=$?
+  assert_eq 3 "$rc"
+  assert_eq "refresh refresh refresh" "$(paste -sd' ' "$TOLD")"
+  RC=0 TELL_RC=1 command bash "$run" enable keys >"$T_TMP/out" 2>&1
+  assert_contains "$(cat "$T_TMP/out")" "doctor.sh"
 }
 
 run_tests

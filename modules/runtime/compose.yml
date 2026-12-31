@@ -17,6 +17,9 @@ services:
     image: ${IMG_FALCO}
     restart: unless-stopped
     pid: host                      # host PID visibility — required
+    # Falco reports the computer's name. Without this that is its container id, and a
+    # message would say something happened on "c2f91badbb96".
+    uts: host
     # NOT privileged: modern eBPF + minimum caps (plan §2.2 / Decision R15)
     cap_add:
       - BPF
@@ -42,6 +45,14 @@ services:
       - http_output.enabled=true
       - -o
       - http_output.url=http://falcosidekick:2801/
+      # In this order: Sentinel's rules win over the stock ones, and what is known to
+      # be harmless is taken out of the stock ones last.
+      - -r
+      - /etc/falco/rules.d/urgent.yaml
+      - -r
+      - /etc/falco/falco_rules.yaml
+      - -r
+      - /etc/falco/rules.d/known-activity.yaml
     environment:
       HOST_ROOT: /host
     volumes:
@@ -60,7 +71,8 @@ services:
       retries: 5
       start_period: 60s
 
-  # Fan-out: Falco events → sentinel-api ingest webhook + ntfy (plan §2.1).
+  # Falco events → sentinel-api. Not to ntfy directly: Sentinel sends the phone
+  # message itself, once per finding, and ntfy refuses anyone without a token.
   falcosidekick:
     image: ${IMG_FALCOSIDEKICK}
     restart: unless-stopped
@@ -70,8 +82,6 @@ services:
       # env format is "name:value[,name:value]"; the token is hex, so it never
       # contains either separator.
       WEBHOOK_CUSTOMHEADERS: "x-sentinel-token:${INGEST_TOKEN}"
-      NTFY_URL: http://ntfy
-      NTFY_TOPIC: sentinel-alerts
       LISTENADDRESS: 0.0.0.0
     networks: [sentinel]
     healthcheck:

@@ -44,8 +44,11 @@ STUBS
 
 test_a_first_install_runs_to_the_end() {
   local out rc=0
-  out="$(run_finish)" || rc=$?
+  mkdir -p "$T_TMP/appl/lib"
+  printf '[ -s "%s/.install-complete" ] && echo "$VIBE_SENTINEL_ACTION" >"%s/told"\n' "$SENTINEL_ETC" "$T_TMP" >"$T_TMP/appl/lib/sentinel-module.sh"
+  out="$(VIBE_APPLIANCE_DIR="$T_TMP/appl" run_finish)" || rc=$?
   assert_eq 0 "$rc" "$out"
+  assert_eq refresh "$(cat "$T_TMP/told")" "the console is told, after the finished mark"
   assert_contains "$out" "No NetBird interface (wt0) on this host yet"
   assert_contains "$out" "healthy Vaultwarden"
   assert_contains "$out" "healthy Uptime Kuma"

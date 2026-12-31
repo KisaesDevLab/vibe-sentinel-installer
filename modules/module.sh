@@ -178,6 +178,9 @@ cmd_enable() { # id
   log "Starting: $services"
   # shellcheck disable=SC2086
   compose_cmd up -d --no-deps $services
+  # Falco reads its rules when it starts, and a changed rules file alone does not
+  # make Compose start it again.
+  [ "$id" != "runtime" ] || compose_cmd restart falco
   if [ "$id" = "edge" ]; then
     bash "$SENTINEL_ETC/modules/edge/cloudflare-worker-bouncer.sh" || \
       log_warn "Cloudflare Worker bouncer deployment reported an issue — see modules/edge/NOTES.md; CrowdSec local blocking is active regardless."
@@ -328,6 +331,9 @@ while [ $# -gt 0 ]; do
     *) die "Unknown argument '$1'." "Run with --help for usage." ;;
   esac
 done
+
+# Also when it fails: a module can be selected and still not be healthy.
+case "$ACTION" in enable|disable) trap tell_appliance EXIT ;; esac
 
 case "$ACTION" in
   enable)  [ -n "$MODULE" ] || { usage; exit 1; }; cmd_enable  "$MODULE" ;;

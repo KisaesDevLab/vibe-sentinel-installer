@@ -158,6 +158,9 @@ services:
         # view-only token; an empty token makes the check report "not configured".
         AUTHENTIK_API_URL: ${AUTHENTIK_API_URL}
         AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN}
+        # The Firm network page. Empty until a token was given.
+        NETBIRD_API_URL: ${NETBIRD_API_URL:-}
+        NETBIRD_API_TOKEN: ${NETBIRD_API_TOKEN:-}
         # Generated reports and evidence files are part of the compliance record
         # (plan §2.4): absolute paths on a host directory (owned by uid 10001,
         # the image's user) so they survive container recreation and are inside
@@ -219,6 +222,8 @@ services:
       # Publish-only ntfy user's access token (install.sh provisions it; ntfy
       # runs deny-all, so an empty token means push notifications fail).
       NTFY_TOKEN: ${NTFY_TOKEN}
+      # When the daily summary is sent, until Firm setup names a time zone.
+      TZ: ${TZ:-}
       # Where the worker points Uptime Kuma's webhook notification.
       SENTINEL_INTERNAL_URL: http://sentinel-api:4600
     volumes:

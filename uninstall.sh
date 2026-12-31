@@ -383,12 +383,7 @@ else
 fi
 
 hr 2>/dev/null || true
-# On a Vibe Appliance the console cannot see /etc/vibe-sentinel and would go on
-# refusing to set Sentinel up again.
-appliance_module="${VIBE_APPLIANCE_DIR:-/opt/vibe/appliance}/lib/sentinel-module.sh"
-if [ -f "$appliance_module" ] && ! VIBE_SENTINEL_ACTION=refresh bash "$appliance_module" >/dev/null 2>&1; then
-  log_warn "The Vibe Appliance console may still show Sentinel as installed. Fix: sudo bash /opt/vibe/appliance/doctor.sh"
-fi
+tell_appliance
 
 log_ok "Vibe Sentinel removed from $(hostname -f 2>/dev/null || hostname)."
 [ -n "$EXPORT_PATH" ] && log "Data export: $EXPORT_PATH — move it somewhere encrypted and off this host."
