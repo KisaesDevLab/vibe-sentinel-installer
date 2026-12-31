@@ -128,6 +128,7 @@ cmd_enable() { # id
   local id="$1"
   require_installed
   require_known_module "$id"
+  require_deployed_version
 
   local current; current="$(selected_modules)"
   SELECTED_MODULES="$current"; export SELECTED_MODULES
@@ -240,6 +241,8 @@ cmd_disable() { # id reason approver
     log_ok "Module '$id' is already disabled; nothing to do."
     return 0
   fi
+
+  require_deployed_version
 
   # Anything that requires this module must go first, or it is left running
   # against a dependency that is gone.

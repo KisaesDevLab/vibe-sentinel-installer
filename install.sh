@@ -562,6 +562,8 @@ fi
 # Every step above passed. The Vibe Appliance console reads this: without it, a
 # setup that failed part-way may be run again from there.
 date -u +%Y-%m-%dT%H:%M:%SZ >"$SENTINEL_ETC/.install-complete"
+# What runs here, for upgrade/upgrade.sh to compare with.
+install -D -m 600 "$MANIFEST_FILE" "$SENTINEL_ETC/versions/manifest.json"
 tell_appliance
 
 hr 2>/dev/null || true

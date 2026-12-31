@@ -24,6 +24,21 @@ resolve_image() { # manifest-key -> echoes full image ref
   fi
 }
 
+# A module switch re-renders .env and the compose file from this checkout. After
+# a `git pull` that brought a new Sentinel version, that would start new
+# containers on a database the upgrade has not changed yet. Stop before anything
+# is written; upgrade.sh and install.sh are the ways to a new version.
+require_deployed_version() {
+  local want have version
+  have="$(grep -m1 '^IMG_SENTINEL_API=' "$SENTINEL_ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+  want="$(resolve_image sentinel-api)"
+  [ -n "$have" ] && [ "$have" != "$want" ] || return 0
+  version="$(json_get "$MANIFEST_FILE" '.sentinel_version')"
+  die "Sentinel has to be upgraded to $version before a module can be switched. Nothing was changed." \
+    "This server's installer files are newer than the Sentinel that is running. Upgrade first (it makes a backup, and Sentinel is off for some minutes), then switch the module:
+     sudo bash $INSTALLER_ROOT/upgrade/upgrade.sh $version"
+}
+
 # A tag that names a moving target rather than one build: latest/stable/edge,
 # or a bare major (with or without a variant suffix) such as 2, 16-alpine.
 image_tag_floats() { # tag
