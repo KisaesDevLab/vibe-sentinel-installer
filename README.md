@@ -151,7 +151,7 @@ answer. The installer refuses without one.
 |---|---|---|---|
 | `core` | sentinel web/api/worker, Postgres 16, Redis, certs sidecar (ACME DNS-01 wildcard), ntfy, Wazuh manager/indexer/dashboard, cloudflared, built-in restic backup. Identity comes from the firm's Vibe Auth (Decision 27) | **required** | 4 cores / 8 GB |
 | `runtime` | Falco + falcosidekick. Modern eBPF with a minimal capability set, not `--privileged` | on | — |
-| `edge` | CrowdSec + nftables bouncer + a Cloudflare Worker bouncer | on | — |
+| `edge` | CrowdSec + nftables bouncer, and the reader that feeds Sentinel's Blocks page. The Cloudflare Worker is a placeholder that blocks nothing yet | on | — |
 | `mesh` | NetBird management/signal/dashboard. Relay sub-module **off** (direct-only, zero inbound ports) | on | 1 core / 1 GB |
 | `keys` | Vaultwarden on the shared Postgres, separate database | on | 0.5 / 512 MB |
 | `pulse` | Uptime Kuma v2, pinned; monitors auto-managed from inventory | on | 0.5 / 512 MB |

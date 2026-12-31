@@ -55,6 +55,7 @@ test_a_first_install_runs_to_the_end() {
   assert_contains "$out" "healthy Vibe Print gateway"
   assert_contains "$out" "Vibe Sentinel is up"
   assert_ok test -s "$SENTINEL_ETC/.install-complete"
+  assert_ok cmp "$INSTALLER_ROOT/versions/manifest.json" "$SENTINEL_ETC/versions/manifest.json"
 }
 
 test_an_unexpected_stop_says_where() {

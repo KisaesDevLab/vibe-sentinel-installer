@@ -1,0 +1,8 @@
+# What CrowdSec reads: the server's own sign-in log. The image's default file
+# names /var/log/auth.log inside the container, where there is nothing, so
+# without this file CrowdSec never saw an attack and never banned anyone.
+# Private (office) addresses are exempt through CrowdSec's own safelist.
+filenames:
+  - /var/log/host/auth.log
+labels:
+  type: syslog

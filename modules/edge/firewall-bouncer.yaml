@@ -7,6 +7,10 @@ update_frequency: 10s
 log_mode: stdout
 api_url: http://127.0.0.1:8080/
 api_key: "${CROWDSEC_BOUNCER_KEY_FIREWALL}"
+# Each refused connection goes to the kernel log, where sentinel-block-log reads
+# it for the Blocks page. The prefix is what it looks for.
+deny_log: true
+deny_log_prefix: "vibe-block: "
 nftables:
   ipv4:
     enabled: true

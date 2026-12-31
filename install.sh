@@ -52,6 +52,8 @@ INSTALLER_ROOT="$SCRIPT_DIR"
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=lib/crowdsec.sh
+. "$INSTALLER_ROOT/lib/crowdsec.sh"
 # shellcheck source=lib/database.sh
 . "$INSTALLER_ROOT/lib/database.sh"
 # shellcheck source=lib/wazuh.sh
@@ -469,7 +471,8 @@ wait_healthy "ntfy push notifications" 120 \
 
 # 8. CrowdSec (edge)
 if module_selected edge; then
-  up crowdsec cs-firewall-bouncer
+  crowdsec_host_setup
+  up crowdsec cs-firewall-bouncer sentinel-block-log
   wait_healthy "CrowdSec LAPI" 180 \
     "CrowdSec LAPI not answering on loopback :8080 — sudo docker compose -p vibe-sentinel logs crowdsec" \
     check_http_ok "http://127.0.0.1:8080/health"
@@ -559,6 +562,8 @@ fi
 # Every step above passed. The Vibe Appliance console reads this: without it, a
 # setup that failed part-way may be run again from there.
 date -u +%Y-%m-%dT%H:%M:%SZ >"$SENTINEL_ETC/.install-complete"
+# What runs here, for upgrade/upgrade.sh to compare with.
+install -D -m 600 "$MANIFEST_FILE" "$SENTINEL_ETC/versions/manifest.json"
 tell_appliance
 
 hr 2>/dev/null || true

@@ -41,6 +41,8 @@ INSTALLER_ROOT="${INSTALLER_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 . "$INSTALLER_ROOT/lib/secrets.sh"
 # shellcheck source=../lib/compose-merge.sh
 . "$INSTALLER_ROOT/lib/compose-merge.sh"
+# shellcheck source=../lib/crowdsec.sh
+. "$INSTALLER_ROOT/lib/crowdsec.sh"
 # shellcheck source=../lib/database.sh
 . "$INSTALLER_ROOT/lib/database.sh"
 # shellcheck source=../lib/wazuh.sh
@@ -67,8 +69,8 @@ Options:
                      confirmation and is recorded in the upgrade log.
   --help             This text.
 
-The installer checkout must already be at the target version (git checkout
-v<target>); this script upgrades the RUNNING STACK to match it.
+The installer checkout must already be at the target version (git pull);
+this script upgrades the RUNNING STACK to match it.
 EOF
 }
 
@@ -102,10 +104,9 @@ MANIFEST_VERSION="$(json_get "$MANIFEST_FILE" '.sentinel_version')"
 if [ "$MANIFEST_VERSION" != "$TARGET" ]; then
   die "The installer checkout is at version '$MANIFEST_VERSION' but you asked to upgrade to '$TARGET'." \
       "Move the checkout to the target first, then re-run:
-     git -C $INSTALLER_ROOT fetch --tags
-     git -C $INSTALLER_ROOT checkout v$TARGET
-     sudo bash $INSTALLER_ROOT/upgrade/upgrade.sh $TARGET
-   The manifest that ships with a tag is what defines that version — never hand-edit it to make this check pass."
+     sudo git -C $INSTALLER_ROOT pull --ff-only
+     sudo bash $INSTALLER_ROOT/upgrade/upgrade.sh <the version that is there now>
+   The manifest that ships with the checkout is what defines that version — never hand-edit it to make this check pass."
 fi
 
 # First upgrade on a host installed before manifests were snapshotted: seed the
@@ -113,7 +114,7 @@ fi
 mkdir -p "$(dirname "$DEPLOYED_MANIFEST")"
 if [ ! -s "$DEPLOYED_MANIFEST" ]; then
   log_warn "No deployed manifest at $DEPLOYED_MANIFEST — seeding it from the running stack."
-  cp "$MANIFEST_FILE" "$DEPLOYED_MANIFEST"
+  jq '.sentinel_version = "unknown"' "$MANIFEST_FILE" >"$DEPLOYED_MANIFEST"
   # Overwrite each ref with what the running containers actually use, so a
   # seeded manifest never claims an upgrade already happened.
   for key in $(jq -r '.images | keys[]' "$DEPLOYED_MANIFEST"); do
@@ -417,7 +418,8 @@ up ntfy
 wait_healthy "ntfy" 120 "ntfy failed to start — sudo docker compose -p vibe-sentinel logs ntfy" check_container_healthy ntfy
 
 if module_selected edge; then
-  up crowdsec cs-firewall-bouncer
+  crowdsec_host_setup
+  up crowdsec cs-firewall-bouncer sentinel-block-log
   wait_healthy "CrowdSec LAPI" 180 \
     "CrowdSec LAPI not answering on loopback :8080 — sudo docker compose -p vibe-sentinel logs crowdsec" \
     check_http_ok "http://127.0.0.1:8080/health"
@@ -528,7 +530,7 @@ if [ -n "$VERIFY_FAILED" ]; then
   die "Upgrade to $TARGET completed but verification FAILED for:${VERIFY_FAILED}" \
       "The stack is running at the new version with known-bad modules. Either fix the
    failures above, or roll back:
-     1. git -C $INSTALLER_ROOT checkout v$DEPLOYED_VERSION
+     1. put the checkout back to the version before ($DEPLOYED_VERSION): sudo git -C $INSTALLER_ROOT log --oneline -20 -- versions/manifest.json, then checkout that commit
      2. restore the pre-upgrade snapshot (method: $SNAPSHOT_METHOD${SNAPSHOT_ID:+, id $SNAPSHOT_ID})
      3. sudo bash $INSTALLER_ROOT/install.sh --unattended --config $SENTINEL_CONFIG
    The upgrade record is at $RECORD."
