@@ -462,7 +462,26 @@ The mesh step is the one that changes things underneath you: once NetBird is
 up, the installer rebinds every mesh-only listener from `127.0.0.1` to the real
 mesh IP, re-merges the compose, and corrects the DNS records. If the Sentinel
 host is not itself a NetBird peer yet, mesh-bound services stay on loopback and
-the installer says so — re-run after enrolling the host.
+the installer says so. `modules/mesh/pair-appliance.sh` enrols the host and does
+the rebind.
+
+---
+
+## Connecting another Vibe Appliance
+
+```bash
+sudo bash /opt/vibe-sentinel-installer/modules/mesh/pair-appliance.sh
+```
+
+Run it on the Sentinel server. It prints a pairing code to paste into the other
+appliance's console (Apps > Security & Compliance > Connect this box to the
+firm's Sentinel). A code connects one appliance and works for one day. It holds
+the enrolment password: treat it like a password.
+
+The first run also asks for a NetBird access token, once, and says how to make
+it; joins this server to its own mesh; and moves the mesh-only services from
+`127.0.0.1` to the mesh address. It sets `net.ipv4.ip_nonlocal_bind`, so that
+those services also start after a reboot, when Docker is up before NetBird.
 
 ---
 

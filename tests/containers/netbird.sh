@@ -15,7 +15,7 @@ p="nbtest$$"; work="$(mktemp -d)"; net="$p"
 img() { jq -r --arg k "$1" '.images[$k] | .repo + "@" + .digest' "$root/versions/manifest.json" | tr -d '\r'; }
 
 cleanup() {
-  docker rm -f "$p-a" "$p-b" "$p-edge" "$p-oidc" >/dev/null 2>&1 || true
+  docker rm -f "$p-a" "$p-b" "$p-srv" "$p-app" "$p-edge" "$p-oidc" >/dev/null 2>&1 || true
   docker compose -p "$p" -f "$work/compose.yml" down -v >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -132,3 +132,71 @@ docker exec "$p-a" netbird status | grep -q '^Signal: Connected' || fail "signal
 health="$(docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q netbird-management)")"
 [ "$health" != unhealthy ] || fail "management reports unhealthy"
 echo "netbird: ok ($CLIENT_IMAGE)"
+
+# --- pairing: a Sentinel server that is on no mesh yet runs pair-appliance.sh, and
+# an appliance joins with nothing but the code. Real: NetBird, its API, the client,
+# the script. Stand-ins: Cloudflare, Compose, and a listener for the monitoring.
+owner="$(api GET https://nb.firm.test/api/users | jq -r '.[0].role')"; [ "$owner" = owner ] || fail "the first person is $owner, not the owner"
+svc="$(api POST https://nb.firm.test/api/users '{"name":"sentinel","role":"admin","is_service_user":true,"auto_groups":[]}' | jq -r .id)"
+token="$(api POST "https://nb.firm.test/api/users/$svc/tokens" '{"name":"sentinel","expires_in":365}' | jq -r .plain_token)"
+case "$token" in nbp_*) : ;; *) fail "no access token" ;; esac
+# "Default" lets everyone reach everyone. Without it, only the script's own rule is left.
+def="$(api GET https://nb.firm.test/api/policies | jq -r '.[] | select(.name=="Default") | .id')"
+api DELETE "https://nb.firm.test/api/policies/$def" >/dev/null || fail "the Default policy could not be removed"
+
+docker cp "$p-a:$(docker exec "$p-a" sh -c 'command -v netbird')" "$work/netbird" >/dev/null
+printf 'FROM ubuntu:24.04\nRUN apt-get update -qq && apt-get install -y -qq jq curl iproute2 iptables ca-certificates procps python3 >/dev/null\nCOPY netbird /usr/local/bin/netbird\nCOPY ca.crt /usr/local/share/ca-certificates/t.crt\nRUN update-ca-certificates >/dev/null 2>&1\nCMD ["netbird","service","run"]\n' >"$work/Dockerfile"
+docker build -q -t "$p-host" "$work" >/dev/null
+for c in srv app; do
+  docker run -d --name "$p-$c" --hostname "$c" --network "$net" --privileged --device /dev/net/tun "$p-host" >/dev/null
+done
+docker cp "$root" "$p-srv:/opt/vibe-sentinel-installer" >/dev/null
+cat >"$work/pair.sh" <<'S'
+set -euo pipefail
+mkdir -p /etc/vibe-sentinel/secrets
+if [ ! -f /etc/vibe-sentinel/config.json ]; then
+  echo '{"firm":{"domain":"firm.test"},"modules":{"selected":["core","mesh"]},"network":{"mesh_bind_ip":"127.0.0.1"}}' >/etc/vibe-sentinel/config.json
+  printf 'MESH_BIND_IP=127.0.0.1\nWAZUH_ENROLLMENT_PASSWORD=p+w/1=\n' >/etc/vibe-sentinel/.env
+fi
+. /opt/vibe-sentinel-installer/modules/mesh/pair-appliance.sh
+check_container_healthy() { :; }; merge_compose() { :; }; write_env_file() { echo "NETBIRD_API_TOKEN=$(cat "$NB_TOKEN_FILE")" >>"$SENTINEL_ENV_FILE"; }
+cf_discover_zone() { :; }; cf_ensure_tunnel() { echo t1; }; cf_provision_hostnames() { echo "dns $*"; }
+compose_cmd() {
+  echo "compose $*"
+  [ "$*" = "up -d" ] || return 0
+  nohup python3 -m http.server 1515 --bind "$(sed -n 's/^MESH_BIND_IP=//p' "$SENTINEL_ENV_FILE")" >/dev/null 2>&1 &
+}
+main "$@"
+S
+docker cp "$work/pair.sh" "$p-srv:/pair.sh" >/dev/null
+sleep 3
+out="$(printf 'nonsense\n%s\n' "$token" | docker exec -i "$p-srv" bash /pair.sh --name office 2>&1)" || { echo "$out"; fail "pair-appliance.sh stopped"; }
+echo "$out" | sed -E 's/VSP1-.*/VSP1-(hidden)/'
+code="$(echo "$out" | grep -o 'VSP1-[A-Za-z0-9_-]*')"
+again="$(docker exec -i "$p-srv" bash /pair.sh --name second </dev/null 2>&1)" || { echo "$again"; fail "a second code failed"; }
+echo "$again" | grep -q 'already on the mesh' || fail "the second run joined again"
+[ "$(echo "$again" | grep -c '^compose up -d$')" = 0 ] || fail "the second run restarted the services"
+[ "$(echo "$again" | grep -o 'VSP1-[A-Za-z0-9_-]*')" != "$code" ] || fail "the same code twice"
+docker exec "$p-srv" sh -c 'grep -rlE "VSP1-[A-Za-z0-9_-]{20}|nbp_[A-Za-z0-9]{36}" /var/log /tmp 2>/dev/null' && fail "a secret was written to a log"
+
+json="$(echo "${code#VSP1-}" | tr '_-' '/+' | awk '{while(length($0)%4)$0=$0"=";print}' | base64 -d)"
+[ "$(echo "$json" | jq -r .p)" = 'p+w/1=' ] || fail "the password did not survive the code"
+docker exec "$p-app" netbird up --management-url "$(echo "$json" | jq -r .m)" --setup-key "$(echo "$json" | jq -r .k)" >/dev/null || fail "the appliance could not join with the code"
+ok=0
+for _ in $(seq 30); do docker exec "$p-app" curl -s -o /dev/null -m 3 "http://$(echo "$json" | jq -r .w):1515/" && { ok=1; break; }; sleep 2; done
+[ "$ok" = 1 ] || { docker exec "$p-app" netbird status -d | tail -30; fail "the appliance does not reach the monitoring port"; }
+[ "$(api GET https://nb.firm.test/api/peers | jq -r '.[] | select(.hostname=="app") | [.groups[].name] | sort | join(",")')" = All,vibe-appliances ] || fail "the appliance is not in its group"
+docker exec "$p-app" netbird down >/dev/null; docker exec "$p-app" sh -c 'rm -rf /etc/netbird/* /var/lib/netbird/*'; docker restart "$p-app" >/dev/null; sleep 4
+! docker exec "$p-app" timeout 20 netbird up --management-url "$(echo "$json" | jq -r .m)" --setup-key "$(echo "$json" | jq -r .k)" >/dev/null 2>&1 || fail "a code worked twice"
+echo "pairing: ok"
+
+# --- after a restart Docker is up before NetBird: publishing on an address that does
+# not exist yet must work with the setting mesh_allow_early_bind makes. CI only: it
+# changes the machine's setting.
+if [ -n "${CI:-}" ]; then
+  docker run -d --name "$p-b1" -p 100.99.99.99:18080:80 caddy:2-alpine >/dev/null 2>&1 && fail "the address was accepted without the setting; this check proves nothing"
+  docker rm -f "$p-b1" >/dev/null 2>&1 || true
+  sudo sysctl -q -w net.ipv4.ip_nonlocal_bind=1
+  docker run --rm --name "$p-b1" -p 100.99.99.99:18080:80 caddy:2-alpine caddy version >/dev/null || fail "Docker cannot publish on the mesh address before NetBird is up"
+  echo "early bind: ok"
+fi
