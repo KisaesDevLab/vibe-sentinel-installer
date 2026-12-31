@@ -219,6 +219,8 @@ services:
       # Publish-only ntfy user's access token (install.sh provisions it; ntfy
       # runs deny-all, so an empty token means push notifications fail).
       NTFY_TOKEN: ${NTFY_TOKEN}
+      # When the daily summary is sent, until Firm setup names a time zone.
+      TZ: ${TZ:-}
       # Where the worker points Uptime Kuma's webhook notification.
       SENTINEL_INTERNAL_URL: http://sentinel-api:4600
     volumes:
