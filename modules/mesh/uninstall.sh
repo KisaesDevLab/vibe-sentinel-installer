@@ -8,4 +8,5 @@ docker compose -f "$COMPOSE" --env-file "$ENVF" rm -sf netbird-management netbir
 if [ "$REMOVE_VOLUMES" = "1" ]; then
   docker volume rm -f vibe-sentinel_netbird-mgmt-data vibe-sentinel_netbird-signal-data 2>/dev/null || true
 fi
+rm -f /etc/sysctl.d/60-vibe-sentinel-mesh.conf
 echo "mesh module removed. Security Six #6 (VPN/private network) now needs a recorded compensating control (e.g. Tailscale)."

@@ -335,6 +335,9 @@ write_env_file() {
     echo "AUTHENTIK_API_URL=${vibe_auth_url}/auth"
     # Optional: empty means "not configured".
     echo "AUTHENTIK_API_TOKEN=$(cat "$SECRETS_DIR/authentik_api_token" 2>/dev/null || true)"
+    echo "# NetBird, for the Firm network page. Empty until modules/mesh/pair-appliance.sh has a token."
+    echo "NETBIRD_API_URL=https://nb.${domain}"
+    echo "NETBIRD_API_TOKEN=$(cat "$SECRETS_DIR/netbird_api_token" 2>/dev/null || true)"
     echo "# Written by the Appliance console (identity.sh register) or by hand — see Vibe-Sentinel docs/sso.md"
     echo "VIBE_AUTH_MODE=$(env_keep VIBE_AUTH_MODE)"
     echo "VIBE_OIDC_ISSUER=$(env_keep VIBE_OIDC_ISSUER)"

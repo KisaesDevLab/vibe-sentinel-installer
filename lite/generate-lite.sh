@@ -30,6 +30,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALLER_ROOT="${INSTALLER_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 # shellcheck source=../lib/common.sh
 . "$INSTALLER_ROOT/lib/common.sh"
+# shellcheck source=../lib/mesh.sh
+. "$INSTALLER_ROOT/lib/mesh.sh"
 
 # The monorepo that holds the shared rule packs. The installer repo sits beside
 # it in a normal Kisaes checkout; MONOREPO_ROOT overrides for CI.
@@ -97,12 +99,13 @@ MESH_BIND_IP="$(env_val MESH_BIND_IP)"
 
 if [ "$MESH_BIND_IP" = "127.0.0.1" ] || [ -z "$MESH_BIND_IP" ]; then
   die "The Sentinel host is not on the mesh yet (MESH_BIND_IP is $MESH_BIND_IP)." \
-      "Wazuh agent ports bind to the mesh interface only, so a bundle generated now would point workstations at an unreachable manager. Enrol this host as a NetBird peer, re-run install.sh so the listeners rebind, then generate bundles."
+      "Wazuh agent ports bind to the mesh interface only, so a bundle generated now would point workstations at an unreachable manager. Join it first: sudo bash $INSTALLER_ROOT/modules/mesh/pair-appliance.sh, then generate bundles."
 fi
 
-# The manager is reached by NAME over the mesh — NetBird DNS resolves the §2.6
-# hostnames to mesh IPs, so a mesh IP change does not invalidate every bundle.
-WAZUH_MANAGER_HOST="sentinel.$DOMAIN"
+# The manager is reached at the mesh address. sentinel.<domain> is the web page: it
+# points at Cloudflare, which does not carry 1514/1515. A peer keeps its address for
+# as long as it stays enrolled.
+WAZUH_MANAGER_HOST="$MESH_BIND_IP"
 PRINT_HOST="sentinel-print.$DOMAIN"
 VAULT_HOST="vault.$DOMAIN"
 
@@ -112,24 +115,7 @@ VAULT_HOST="vault.$DOMAIN"
 NB_SETUP_KEY=""
 NB_MGMT_URL="https://nb.$DOMAIN"
 mint_setup_key() {
-  local token expires body resp
-  token="$(cat "$SENTINEL_ETC/secrets/netbird_api_token" 2>/dev/null || true)"
-  [ -n "$token" ] || return 1
-  expires=$(( KEY_EXPIRES_HOURS * 3600 ))
-  body="$(jq -n --arg n "sentinel-lite $FIRM_SLUG $STAMP" \
-                --argjson uses "$KEY_USES" --argjson exp "$expires" '{
-    name: $n,
-    type: (if $uses == 1 then "one-off" else "reusable" end),
-    expires_in: $exp,
-    usage_limit: $uses,
-    auto_groups: ["workstations"],
-    ephemeral: false
-  }')"
-  resp="$(curl -sS --max-time 30 -X POST "$NB_MGMT_URL/api/setup-keys" \
-    -H "Authorization: Token $token" -H "Content-Type: application/json" \
-    --data "$body" 2>/dev/null || true)"
-  NB_SETUP_KEY="$(printf '%s' "$resp" | jq -r '.key // empty' 2>/dev/null)"
-  [ -n "$NB_SETUP_KEY" ]
+  NB_SETUP_KEY="$(nb_setup_key "sentinel-lite $FIRM_SLUG $STAMP" workstations "$KEY_EXPIRES_HOURS" "$KEY_USES")"
 }
 
 if jq -e '.modules.selected | index("mesh")' "$SENTINEL_CONFIG" >/dev/null 2>&1; then
@@ -185,7 +171,7 @@ ENROLL_JSON="$OUT_DIR/enrollment.json"
       port: 1514,
       registration_port: 1515,
       enrollment_password: $wazuh_pw,
-      note: "Manager ports bind to the mesh interface only. Reached by NAME so a mesh IP change does not invalidate deployed agents."
+      note: "Manager ports bind to the mesh interface only. A peer keeps its mesh address for as long as it stays enrolled."
     },
     print: {
       gateway: $print_host,

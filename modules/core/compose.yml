@@ -158,6 +158,9 @@ services:
         # view-only token; an empty token makes the check report "not configured".
         AUTHENTIK_API_URL: ${AUTHENTIK_API_URL}
         AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN}
+        # The Firm network page. Empty until a token was given.
+        NETBIRD_API_URL: ${NETBIRD_API_URL:-}
+        NETBIRD_API_TOKEN: ${NETBIRD_API_TOKEN:-}
         # Generated reports and evidence files are part of the compliance record
         # (plan §2.4): absolute paths on a host directory (owned by uid 10001,
         # the image's user) so they survive container recreation and are inside
