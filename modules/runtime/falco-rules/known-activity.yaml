@@ -1,0 +1,21 @@
+# Things this server does by itself, all day, that Falco's stock rules report.
+#
+# In Debian's PostgreSQL images the client programs in /usr/bin are one Perl
+# script. Run as root it looks up its own user name, and Perl reads /etc/shadow
+# to do that. A database's health check runs pg_isready every 10 seconds, so this
+# was a warning, and an e-mail, every 10 seconds. Kept as narrow as the facts
+# allow: in a container, that interpreter, that program, that one file; the other
+# client programs only in the Vibe Appliance's own database. Anything else
+# reading the file is still reported.
+- macro: user_known_read_sensitive_files_activities
+  condition: >
+    (container.id != host
+     and fd.name = /etc/shadow
+     and proc.exepath = /usr/bin/perl
+     and (proc.cmdline startswith "pg_isready /usr/bin/pg_isready"
+          or (container.name = "vibe-postgres"
+              and (proc.cmdline startswith "psql /usr/bin/psql"
+                   or proc.cmdline startswith "pg_dump /usr/bin/pg_dump"
+                   or proc.cmdline startswith "pg_restore /usr/bin/pg_restore"))))
+  override:
+    condition: replace

@@ -60,7 +60,8 @@ services:
       retries: 5
       start_period: 60s
 
-  # Fan-out: Falco events → sentinel-api ingest webhook + ntfy (plan §2.1).
+  # Falco events → sentinel-api. Not to ntfy directly: Sentinel sends the phone
+  # message itself, once per finding, and ntfy refuses anyone without a token.
   falcosidekick:
     image: ${IMG_FALCOSIDEKICK}
     restart: unless-stopped
@@ -70,8 +71,6 @@ services:
       # env format is "name:value[,name:value]"; the token is hex, so it never
       # contains either separator.
       WEBHOOK_CUSTOMHEADERS: "x-sentinel-token:${INGEST_TOKEN}"
-      NTFY_URL: http://ntfy
-      NTFY_TOPIC: sentinel-alerts
       LISTENADDRESS: 0.0.0.0
     networks: [sentinel]
     healthcheck:

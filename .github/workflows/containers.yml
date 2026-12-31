@@ -35,12 +35,23 @@ jobs:
           docker run -d --name falco-target alpine:3.20 sleep 120 >/dev/null
           sleep 5
           docker exec falco-target cat /etc/shadow >/dev/null
+          # A database's own health check reads that file too, every 10 seconds,
+          # and must not be reported. The same program elsewhere must be.
+          docker run -d --name falco-db --entrypoint sleep postgres:16 120 >/dev/null
+          sleep 5
+          docker exec falco-db pg_isready >/dev/null || true
+          docker exec falco-db perl -e 'open F, "/etc/shadow"; <F>'
+          docker exec falco-db sh -c 'cp /bin/cat /tmp/pg_isready; /tmp/pg_isready /etc/shadow' >/dev/null
           sleep 5
           dc logs --no-color falco | grep -vE 'INFO|├|└' | cut -c1-900 | tail -30
           dc logs --no-color falcosidekick | tail -10
           [ "$state" = "running restarts=0" ]
           # The alert names the container (Sentinel's rules need that) ...
           dc logs --no-color falco | grep 'Read sensitive file' | grep -q '"container.name":"falco-target"'
+          seen="$(dc logs --no-color falco | grep 'Read sensitive file' | grep '"container.name":"falco-db"')"
+          echo "$seen" | grep -q '"proc.exepath":"/tmp/pg_isready"'
+          echo "$seen" | grep -q '"proc.name":"perl"'
+          [ "$(echo "$seen" | wc -l)" = 2 ]
           # ... and reaches falcosidekick, which tries to hand it on. There is
           # no sentinel-api here to take it.
           dc logs --no-color falcosidekick | grep -q 'Webhook'
