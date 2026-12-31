@@ -1,0 +1,58 @@
+# The two container findings that send an urgent message (Vibe-Sentinel,
+# packages/rules/src/advice.ts). A false alarm here tells someone who is not
+# technical that their server was broken into, so each rule matches only what
+# ordinary software does not do. Kept in step with SENT-C-011 and SENT-C-012 in
+# packages/rules/falco/sentinel_rules.yaml; Sentinel finds them by name.
+#
+# Loaded before Falco's own rules (modules/runtime/compose.yml lists the files):
+# only the first rule that matches an event reports it, and a stock rule would
+# otherwise take a mining program that was dropped into a container.
+#
+# Every file in this folder must be YAML rules and be listed there. Keep notes in
+# comments here, not in a README.
+
+- list: sentinel_shells
+  items: [sh, bash, dash, ash, zsh, ksh, csh, tcsh, fish, busybox]
+
+- list: sentinel_miners
+  items: [xmrig, minerd, cpuminer, cgminer, bfgminer, ethminer, nbminer, t-rex, phoenixminer, lolminer, xmr-stak, cryptonight]
+
+# Programs that name a mining pool without being a miner: someone searching a log, or a
+# wrapper. What a wrapper starts is a process of its own, and is judged by itself.
+- list: sentinel_not_miners
+  items: [grep, egrep, fgrep, rg, less, vi, vim, nano, docker, docker-compose, runc, sudo, timeout, env, nohup]
+
+# A shell whose keyboard is a network connection. SSH, docker exec and port checks
+# such as `</dev/tcp/db/5432` do not look like that.
+- rule: sent_c_012_reverse_shell
+  desc: A command shell started with a network connection as its input.
+  condition: >
+    evt.type in (execve, execveat) and evt.arg.res = 0
+    and proc.name in (sentinel_shells)
+    and proc.stdin.type in (ipv4, ipv6)
+  output: >
+    SENT-C-012 Shell running on a network connection
+    (container=%container.name image=%container.image.repository
+    proc=%proc.name parent=%proc.pname connection=%proc.stdin.name
+    user=%user.name container_id=%container.id)
+  priority: CRITICAL
+  tags: [sentinel, SENT-C-012]
+
+# Names and mining command lines only. Ports are left out: 8888 and 9999 are
+# ordinary web ports. Pool names are too: Falco would look each one up in DNS,
+# which itself looks like mining.
+- rule: sent_c_011_miner
+  desc: A known mining program, or a command line that names a mining pool.
+  condition: >
+    evt.type in (execve, execveat) and evt.arg.res = 0
+    and (proc.name in (sentinel_miners)
+         or (not proc.name in (sentinel_shells, sentinel_not_miners)
+             and (proc.args contains "stratum+tcp://"
+                  or proc.args contains "stratum+ssl://")))
+  output: >
+    SENT-C-011 Mining program started
+    (container=%container.name image=%container.image.repository
+    proc=%proc.name parent=%proc.pname user=%user.name
+    container_id=%container.id)
+  priority: CRITICAL
+  tags: [sentinel, SENT-C-011]
