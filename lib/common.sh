@@ -172,6 +172,16 @@ appliance_caddy_present() {
   grep -qx 'vibe-caddy' <<<"$(docker ps --format '{{.Names}}' 2>/dev/null)"
 }
 
+# On a Vibe Appliance the console cannot see /etc/vibe-sentinel. Whatever is
+# installed, switched or removed from a terminal has to be told to it, or its
+# cards go on showing the old state. No appliance here: nothing to do.
+tell_appliance() {
+  local m="${VIBE_APPLIANCE_DIR:-/opt/vibe/appliance}/lib/sentinel-module.sh"
+  [ -f "$m" ] || return 0
+  VIBE_SENTINEL_ACTION=refresh timeout 180 bash "$m" >/dev/null 2>&1 </dev/null || \
+    log_warn "The Vibe Appliance console may still show the old state of Sentinel's modules. Fix: sudo bash /opt/vibe/appliance/doctor.sh"
+}
+
 random_secret() { # [bytes]
   openssl rand -hex "${1:-32}"
 }

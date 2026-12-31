@@ -324,6 +324,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Also when it fails: a module can be selected and still not be healthy.
+case "$ACTION" in enable|disable) trap tell_appliance EXIT ;; esac
+
 case "$ACTION" in
   enable)  [ -n "$MODULE" ] || { usage; exit 1; }; cmd_enable  "$MODULE" ;;
   disable) [ -n "$MODULE" ] || { usage; exit 1; }; cmd_disable "$MODULE" "$REASON" "$APPROVER" ;;
