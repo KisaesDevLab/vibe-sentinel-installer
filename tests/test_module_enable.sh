@@ -14,7 +14,7 @@ manifest_field() { :; }; module_selected() { return 0; }; selected_modules() { e
 write_docker_secrets() { :; }; write_env_file() { :; }; stage_modules() { :; }
 validate_env_schema() { :; }; merge_compose() { :; }
 module_services() { echo "$1-svc"; }
-compose_cmd() { echo "up" >>"$CALLS"; UP="$*"; }
+compose_cmd() { if [ "$1" = restart ]; then echo "restart-$2" >>"$CALLS"; else echo "up" >>"$CALLS"; UP="$*"; fi; }
 config_get() { echo "$VW"; }
 mesh_identity_ready() { return "$IDP"; }
 sleep() { :; }
@@ -48,6 +48,12 @@ test_mesh_is_set_up_first_and_not_waited_for_without_its_sign_in_entry() {
   assert_contains "$UP" cloudflared "the tunnel gets the mesh's protocol"
   VW=tunnel IDP=0 UNTIL=0 enable keys
   assert_not_contains "$UP" cloudflared
+}
+
+# Falco reads its rules when it starts: re-staged rules alone would sit unused.
+test_changed_falco_rules_are_put_to_use() {
+  VW=tunnel IDP=0 UNTIL=0 enable runtime
+  assert_eq "up restart-falco health health" "$(paste -sd' ' "$CALLS")"
 }
 
 run_tests
