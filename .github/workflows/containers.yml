@@ -107,3 +107,13 @@ jobs:
       - uses: actions/checkout@v5
       - name: An attacker is banned, refused, recorded and let back in
         run: sudo CI=1 bash tests/containers/blocks.sh
+
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # it starts from an older commit
+      - name: An older Sentinel is upgraded, with its data
+        run: sudo CI=1 bash tests/containers/upgrade.sh
