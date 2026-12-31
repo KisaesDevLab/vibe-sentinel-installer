@@ -54,6 +54,8 @@ jobs:
           app() { timeout 10 docker exec falco-app "$@" >/dev/null 2>&1 || true; }
           app bash -c "</dev/tcp/$far/8888; : >/dev/tcp/$far/8888"
           app sh -c 'echo hello | sh -c cat; ls | sort'
+          app grep -r stratum+tcp://pool.example /etc/hosts
+          app timeout 5 sh -c ': stratum+tcp://pool.example'
           app python -c "import socket; socket.create_connection(('$far', 8888)).recv(9)"
           sleep 5
           urgent() { dc logs --no-color falco | grep -c "\"rule\":\"$1\"" || true; }

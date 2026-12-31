@@ -17,6 +17,11 @@
 - list: sentinel_miners
   items: [xmrig, minerd, cpuminer, cgminer, bfgminer, ethminer, nbminer, t-rex, phoenixminer, lolminer, xmr-stak, cryptonight]
 
+# Programs that name a mining pool without being a miner: someone searching a log, or a
+# wrapper. What a wrapper starts is a process of its own, and is judged by itself.
+- list: sentinel_not_miners
+  items: [grep, egrep, fgrep, rg, less, vi, vim, nano, docker, docker-compose, runc, sudo, timeout, env, nohup]
+
 # A shell whose keyboard is a network connection. SSH, docker exec and port checks
 # such as `</dev/tcp/db/5432` do not look like that.
 - rule: sent_c_012_reverse_shell
@@ -41,8 +46,9 @@
   condition: >
     evt.type in (execve, execveat) and evt.arg.res = 0
     and (proc.name in (sentinel_miners)
-         or proc.args contains "stratum+tcp://"
-         or proc.args contains "stratum+ssl://")
+         or (not proc.name in (sentinel_shells, sentinel_not_miners)
+             and (proc.args contains "stratum+tcp://"
+                  or proc.args contains "stratum+ssl://")))
   output: >
     SENT-C-011 Mining program started
     (container=%container.name image=%container.image.repository
